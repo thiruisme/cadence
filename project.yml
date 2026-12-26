@@ -1,0 +1,42 @@
+name: Cadence
+options:
+  bundleIdPrefix: com.pocket
+  deploymentTarget:
+    iOS: "26.0"
+  createIntermediateGroups: true
+configFiles:
+  Debug: Signing/Shared.xcconfig
+  Release: Signing/Shared.xcconfig
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    CODE_SIGN_STYLE: Automatic
+    MARKETING_VERSION: "1.0"
+    CURRENT_PROJECT_VERSION: "1"
+targets:
+  Cadence:
+    type: application
+    platform: iOS
+    sources: [Cadence]
+    info:
+      path: Cadence/Info.plist
+      properties:
+        CFBundleDisplayName: Cadence
+        UIAppFonts: [Coiny-Regular.ttf, Oi-Regular.ttf, MochiyPopPOne-Regular.ttf]
+        UILaunchScreen:
+          UIColorName: ""
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UIUserInterfaceStyle: Dark
+        UIBackgroundModes: [audio]
+        CADisableMinimumFrameDurationOnPhone: true
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+        ITSAppUsesNonExemptEncryption: false
+        NSAppleMusicUsageDescription: "Cadence plays the songs in your Music library. If you sign in to ListenBrainz, the names of the songs you hear are sent there."
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.pocket.cadence.phone
+        TARGETED_DEVICE_FAMILY: "1"
+        MTL_FAST_MATH: YES
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS: YES

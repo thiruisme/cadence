@@ -1,0 +1,206 @@
+// Cadence for iPhone.
+//
+// A library you drill into, a mini player, and a full player: a poster that the song itself draws
+// (see Stage/).
+
+import MediaPlayer
+import Observation
+import SwiftUI
+
+@main
+struct CadenceApp: App {
+    @Environment(\.scenePhase) private var phase
+    @State private var away = false
+
+    init() {
+        #if DEBUG || TRIALS
+        log.info("start: \(Load.age) ms")
+        #endif
+        Library.shared.start()
+        Scrobbler.shared.start()
+        Intents.connect()
+        Task { _ = Player.shared }                          // also when the phone starts the app without a screen, for a button on the headphones: the player answers those
+    }
+
+    var body: some Scene {
+        WindowGroup {
+            RootView()
+                .task { await AppModel.shared.askForMusicLibraryOnce() }
+        }
+        .onChange(of: phase) { _, now in
+            Player.shared.unseen = now == .background
+            Smooth.shared.rest(now == .background)
+            if now == .background { AppModel.shared.save(); away = true; ArtStore.shared.rest(true) }
+            if now == .active, away { away = false; ArtStore.shared.rest(false); Library.shared.rescan() }          // music may have been dropped in through Files or Finder meanwhile
+        }
+    }
+}
+
+struct NodePath: Hashable, Sendable { let keys: [String] }
+
+struct ScrollRequest: Equatable {
+    var keys: [String]
+    var item: String
+    var serial: Int
+}
+
+/// What is on screen: the stack of library pages, whether the player is open, the colours in use.
+@MainActor @Observable
+final class AppModel {
+    static let shared = AppModel()
+
+    var path: [NodePath] = []
+    var playerOpen = false
+    var paleTop = false                                      // the page in front is pale at the top: the clock has to be dark
+    var pastHead = false                                     // and it is scrolled: pictures are where the clock would be
+    var palette = AppModel.savedPalette                     // the player's colours: follow the cover at once
+    var chrome = AppModel.savedPalette                      // everything else's colours: follow when the stage is still
+    private static let savedPalette = UserDefaults.standard.data(forKey: "palette-3").flatMap { try? JSONDecoder().decode(Palette.self, from: $0) } ?? Palette()
+    var scrollRequest: ScrollRequest?
+    var turning = false                                     // a page of the player is on its way: what is laid over it steps out
+    var marked = Marking.on {                               // which of the two versions of the controls (Design/Controls)
+        didSet { Marking.on = marked; UserDefaults.standard.set(marked, forKey: "marked") }
+    }
+    private(set) var restored = false
+    @ObservationIgnored private var greeted = false          // the first song's colours have been put on
+    @ObservationIgnored private var paletteTask: Task<Void, Never>?
+    var listedID: String?                                   // the song the lists mark as playing
+    @ObservationIgnored private var listTask: Task<Void, Never>?
+    @ObservationIgnored var stageInTransit = false           // set by the stage every frame: a cover is on its way somewhere
+    @ObservationIgnored private var requests = 0
+    @ObservationIgnored var answered = 0                     // the last of them that a page has gone by: one that is opened later has no part in it
+
+    /// The page in front has the strip of letters down its side.
+    var hasStrip: Bool {
+        guard let keys = path.last?.keys, let n = Library.shared.node(keyPath: keys) else { return false }
+        return !ContentCache.shared.content(n, ViewSettings.shared.get(n.viewKey)).marks.isEmpty
+    }
+
+    /// Make the stack show `node`: a page for every ancestor.
+    func show(_ node: Node, centerOn item: String? = nil) {
+        let keys = node.keyPath
+        path = keys.indices.map { NodePath(keys: Array(keys[...$0])) }
+        if let item { requests += 1; scrollRequest = ScrollRequest(keys: keys, item: item, serial: requests) }
+    }
+
+    func search() {
+        if path.last?.keys == [SearchPage.key] { return }
+        Search.shared.query = ""
+        path.append(NodePath(keys: [SearchPage.key]))
+    }
+
+    func openPlayer() {
+        guard Player.shared.current != nil else { return }
+        Haptics.shared.prepare()
+        withAnimation(.spring(response: 0.28, dampingFraction: 0.9)) { playerOpen = true }
+    }
+
+    func closePlayer() {
+        listTask?.cancel()
+        follow()
+        withAnimation(.interpolatingSpring(mass: 1, stiffness: 520, damping: 42)) { playerOpen = false; Lift.shared.drop() } completion: { Lift.shared.dropped() }
+    }
+
+    /// One step back from the player: the queue is covered again, and from there it is back to the list that is playing, centred on this song.
+    func leavePlayer() {
+        if Lift.shared.open { Lift.shared.close(); return }
+        if let ctx = Player.shared.context, let t = Player.shared.current { show(ctx, centerOn: t.id) }
+        closePlayer()
+    }
+
+    func go(to category: String, for t: Track) {
+        guard var keys = Library.shared.keyPath(for: t, in: category) else { return }
+        let item = category == "artists" ? keys.removeLast() : t.id          // an artist's page shows albums: this song's is brought to the middle
+        guard let n = Library.shared.node(keyPath: keys) else { return }
+        show(n, centerOn: item)
+        closePlayer()
+    }
+
+    /// Another view size. What stood in the middle of the page still does.
+    func size(_ m: ViewMode, of node: Node) {
+        let settings = ViewSettings.shared, kept = pastHead ? ListReach.middle : nil
+        var s = settings.get(node.viewKey)
+        guard s.mode != m else { return }
+        s.mode = m
+        withAnimation(.snappy) { settings.set(node.viewKey, s, choseOrder: false) }
+        if let kept { requests += 1; scrollRequest = ScrollRequest(keys: node.keyPath, item: kept, serial: requests) }
+    }
+
+    func trackChanged() {
+        let t = Player.shared.current
+        // The lists mark the playing song. While the player covers them, that waits until the covers
+        // have come to rest: the frames of a change belong to the stage.
+        followWhenStill()
+        if let p = ArtStore.shared.cachedPalette(t) { use(p); return }
+        paletteTask?.cancel()
+        paletteTask = Task {
+            let p = await ArtStore.shared.palette(t)
+            guard !Task.isCancelled, Player.shared.current == t else { return }
+            use(p)
+        }
+    }
+
+    private func use(_ p: Palette) {
+        guard p != palette else { return }
+        palette = p
+        followWhenStill()
+    }
+
+    /// Everything outside the player (the lists' mark on the playing song, the spine, the tint of
+    /// every control) follows the song at once when it can be seen, and once the covers have come to
+    /// rest when the player hides it: re-tinting the whole app costs frames, and those belong to the stage.
+    private func followWhenStill() {
+        listTask?.cancel()
+        guard playerOpen else { follow(); return }
+        listTask = Task {
+            try? await Task.sleep(for: .milliseconds(300))
+            while !Task.isCancelled, stageInTransit { try? await Task.sleep(for: .milliseconds(120)) }
+            if !Task.isCancelled { follow() }
+        }
+    }
+
+    private func follow() {
+        let id = Player.shared.current?.id
+        if listedID != id { listedID = id }
+        guard chrome != palette else { return }
+        if playerOpen || !greeted { chrome = palette } else { withAnimation(.easeInOut(duration: 0.2)) { chrome = palette } }       // under the player nobody sees them change; and at launch the mini player, only just arriving, would miss an animated change
+        if let data = try? JSONEncoder().encode(palette) { UserDefaults.standard.set(data, forKey: "palette-3") }       // so the next launch opens in these colours at once
+    }
+
+    // ---------- Picking up where the last run stopped ----------
+
+    func save() {
+        guard !Trial.on else { return }
+        UserDefaults.standard.set(path.last?.keys ?? [], forKey: "path")
+        UserDefaults.standard.set(playerOpen, forKey: "playerOpen")
+        Player.shared.saveState()
+    }
+
+    func restoreOnce() {
+        guard !restored, Library.shared.loaded else { return }
+        restored = true
+        if let keys = UserDefaults.standard.stringArray(forKey: "path"), !keys.isEmpty, let n = Library.shared.node(keyPath: keys), n.kind != .track {
+            var at_once = Transaction(); at_once.disablesAnimations = true          // it opens where it was left, and does not go there
+            withTransaction(at_once) { show(n) }
+        }
+        if Player.shared.restoreState() {
+            trackChanged()
+            Task { greeted = true }
+            if UserDefaults.standard.bool(forKey: "playerOpen") { playerOpen = true }
+        }
+        #if DEBUG || TRIALS
+        if Trial.has("-demo") {          // the test run: an album playing, the player open
+            let player = Player.shared
+            if let albums = Library.shared.root.child(key: "albums"), albums.children.count > 2 { player.playNode(albums.children[albums.children.count / 2], shuffle: false) }
+            else { player.resume() }
+            if player.current != nil { trackChanged(); playerOpen = true }
+        }
+        #endif
+    }
+
+    func askForMusicLibraryOnce() async {
+        guard Library.shared.useMediaLibrary, MPMediaLibrary.authorizationStatus() == .notDetermined else { return }
+        let status = await MPMediaLibrary.requestAuthorization()
+        if status == .authorized { Library.shared.rescan() }
+    }
+}

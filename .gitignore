@@ -1,0 +1,15 @@
+# Nothing goes in unless it is named here.
+/*
+!/.gitignore
+!/README.md
+!/PRIVACY.md
+!/Signing/
+!/project.yml
+!/Cadence/
+!/Cadence.xcodeproj/
+
+/Signing/*
+!/Signing/Shared.xcconfig
+.DS_Store
+xcuserdata/
+*.xcuserstate

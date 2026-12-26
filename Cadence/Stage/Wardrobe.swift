@@ -1,0 +1,118 @@
+// Wardrobe — what the songs that can be on stage need: their cover, their name in poster letters,
+// their credits, and their score. All of it is made off the main thread ahead of time, kept
+// only for the songs a swipe can reach, and announced when it arrives.
+
+import Metal
+import UIKit
+
+private struct Carried<T>: @unchecked Sendable { let value: T }
+
+@MainActor
+final class Wardrobe {
+    private let device: MTLDevice
+    private var covers: [String: MTLTexture] = [:]
+    private var titles: [String: TypeArt] = [:]
+    private var prints: [String: Credits] = [:]
+    private var scores: [String: Score] = [:]
+    private var maps: [String: SongMap] = [:]
+    private var loading: Set<String> = []
+    private var dressed: [String: Track] = [:]                          // the songs as they were when this was made for them
+    private var box = CGSize.zero, line = Credits.Room(), scale: CGFloat = 3
+    var changed: (() -> Void)?
+
+    init(device: MTLDevice) { self.device = device }
+
+    /// The room a song's name has to fill, and its credits. What was set for another size is set again.
+    func room(title: CGSize, print: Credits.Room, scale: CGFloat) {
+        guard title != box || print != line || scale != self.scale else { return }
+        box = title; line = print; self.scale = scale
+        titles = [:]; prints = [:]
+    }
+
+    /// Songs with a cover share it by `artKey`; music without one gets a picture made from its album's name.
+    private func key(_ t: Track) -> String { t.hasArt ? t.artKey : "P|\(t.albumName)" }
+
+    func cover(_ t: Track?) -> MTLTexture? { t.flatMap { covers[key($0)] } }
+    func title(_ t: Track?) -> TypeArt? { t.flatMap { titles[$0.id] } }
+    func print(_ t: Track?) -> Credits? { t.flatMap { prints[$0.id] } }
+    func score(_ t: Track?) -> Score? { t.flatMap { scores[$0.id] } }
+    func map(_ t: Track?) -> SongMap? { t.flatMap { maps[$0.id] } }
+
+    /// The songs a swipe can reach from here: what was made for any other goes, and what is being worked out for one is given up.
+    func keep(_ tracks: [Track]) {
+        let art = Set(tracks.map(key)), ids = Set(tracks.map(\.id))
+        covers = covers.filter { art.contains($0.key) }
+        titles = titles.filter { ids.contains($0.key) }
+        prints = prints.filter { ids.contains($0.key) }
+        scores = scores.filter { ids.contains($0.key) }
+        maps = maps.filter { ids.contains($0.key) }
+        dressed = dressed.filter { ids.contains($0.key) }
+        loading = loading.filter { !$0.hasPrefix("map ") || ids.contains(String($0.dropFirst(4))) }
+        Task { await SongMapStore.shared.only(tracks) }
+    }
+
+    /// `playing`: it is the one on stage. A very long file is only gone through for that one, not for a swipe that may never come.
+    func want(_ t: Track, playing: Bool = false) {
+        if let was = dressed[t.id], !was.looks(like: t) { titles[t.id] = nil; prints[t.id] = nil; maps[t.id] = nil; scores[t.id] = nil }           // its tags or its file have changed
+        dressed[t.id] = t
+        let device = Carried(value: device), scale = scale, box = box, line = line
+        let k = key(t)
+        make("cover " + k, unless: covers[k] != nil, .userInitiated) {
+            let image = await ArtStore.shared.cgImage(t, px: 1024) ?? Sleeve.image(Sleeve.name(t, ""), px: 1024)
+            return image.flatMap { Self.upload($0, device.value) }
+        } keep: { self.covers[k] = $0 }
+        if box.width > 0 {
+            make("title \(t.id) \(box)", unless: titles[t.id] != nil, .userInitiated) {
+                TypeArt.title(t.title, box: box, scale: scale, device: device.value)
+            } keep: { if self.box == box { self.titles[t.id] = $0 } }
+        }
+        if line.width > 0 {
+            make("print \(t.id) \(line)", unless: prints[t.id] != nil, .userInitiated) {
+                TypeArt.credits(t.trackNo > 0 ? String(t.trackNo) : "", t.artistName, PosterType.plain(t.albumName), line, scale: scale, device: device.value)
+            } keep: { if self.line == line { self.prints[t.id] = $0 } }
+        }
+        guard playing || t.duration < 1200 else { return }
+        make("map " + t.id, unless: maps[t.id] != nil, .utility) {
+            await SongMapStore.shared.map(for: t).map { ($0, Score($0, seed: nameHash(t.id))) }
+        } keep: { self.maps[t.id] = $0.0; self.scores[t.id] = $0.1 }
+    }
+
+    private func make<T>(_ name: String, unless there: Bool, _ priority: TaskPriority, _ work: @escaping @Sendable () async -> T?, keep: @escaping @MainActor (T) -> Void) {
+        guard !there, !loading.contains(name) else { return }
+        loading.insert(name)
+        Task {
+            let made = await Task.detached(priority: priority) { Carried(value: await work()) }.value
+            loading.remove(name)
+            if let v = made.value { keep(v); changed?() }
+        }
+    }
+
+    // ---------- Pictures ----------
+
+    /// Draw the picture into a square of plain RGBA bytes and hand it over, with smaller copies for when it is seen small.
+    nonisolated private static func upload(_ image: CGImage, _ device: MTLDevice) -> MTLTexture? {
+        let side = min(1024, max(256, 1 << Int(ceil(log2(Double(max(image.width, image.height)))))))
+        guard let ctx = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        ctx.interpolationQuality = .high
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
+        guard let bytes = ctx.data else { return nil }
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm_srgb, width: side, height: side, mipmapped: true)
+        d.usage = [.shaderRead]
+        guard let tex = device.makeTexture(descriptor: d) else { return nil }
+        tex.replace(region: MTLRegionMake2D(0, 0, side, side), mipmapLevel: 0, withBytes: bytes, bytesPerRow: side * 4)
+        return mipmaps(tex) ? tex : nil
+    }
+
+    nonisolated private static let copier = Carried(value: MTLCreateSystemDefaultDevice()?.makeCommandQueue())
+
+    /// Smaller copies of a picture, for when it is seen small. False if they could not be made: in the background the phone does no drawing for an app.
+    nonisolated static func mipmaps(_ t: MTLTexture) -> Bool {
+        guard let cb = copier.value?.makeCommandBuffer(), let blit = cb.makeBlitCommandEncoder() else { return false }
+        blit.generateMipmaps(for: t)
+        blit.endEncoding()
+        cb.commit()
+        cb.waitUntilCompleted()
+        return cb.status == .completed
+    }
+}

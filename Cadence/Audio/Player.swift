@@ -1,0 +1,826 @@
+// Player — the playback engine.
+//
+// Playback always has a CONTEXT: the list it was started from (a folder, an album,
+// an artist, the song list). "Next group" is the context's next sibling in the library tree, so one
+// gesture is "next folder" in folder mode and "next album" in artist or album mode.
+//
+// Sound comes from AVPlayer: it plays local files and Music library items alike and keeps going
+// in the background. Every song has its own AVPlayer, and the ones a swipe can lead to (the song
+// before and after, the first song of the group before and after) are opened ahead of time and
+// kept waiting, paused. Changing song is then only "stop this one, start that one". Opening a
+// file at the moment of the swipe is what must not happen: when a freshly attached item finishes
+// opening, AVFoundation calls back on the main thread and waits there for the item's own queue,
+// which is busy starting playback, and the picture loses 30 to 80 ms of frames.
+//
+// Songs follow each other without a gap: a few seconds before the end of one, the next one's player is told to start
+// at the very moment the sound of this one runs out (see `arm`). When the end comes, it only has to be taken over.
+
+import AVFoundation
+import MediaPlayer
+import Observation
+import UIKit
+
+struct TrackChange: Equatable, Sendable {
+    var serial = 0
+    var dir = 0          // +1 next, -1 previous, 0 picked from a list
+    var axis = 0         // 0 song, 1 group (album or folder)
+}
+
+@MainActor @Observable
+final class Player {
+    static let shared = Player()
+
+    private(set) var current: Track?
+    private(set) var hasCurrent = false                     // changes only when there starts or stops being a song at all
+    private(set) var isPlaying = false           // what was asked for (the song may still be opening)
+    private(set) var shuffle = false
+    private(set) var repeatMode = 0              // 0 off, 1 the whole queue, 2 this song
+    private(set) var change = TrackChange()
+    private(set) var queueSerial = 0             // goes up when what is to come has changed
+    private(set) var seekSerial = 0              // goes up when the position jumps
+
+    @ObservationIgnored var isScrubbing = false { didSet { if isScrubbing { disarm() } } }          // a hand is pulling the song along (or it is still running on from that)
+
+    @ObservationIgnored private var av = Player.makePlayer(nil)          // the one that sounds
+    @ObservationIgnored private var warm: [URL: AVPlayer] = [:]           // opened and waiting
+    @ObservationIgnored private var armed: Armed?                         // the next song, with its moment to start
+    @ObservationIgnored private var flowing = false                       // a song has just run out, and the next is to be taken over as it is
+    /// How loud, for going to sleep softly; 1 otherwise.
+    @ObservationIgnored var level: Float = 1 { didSet { if level != oldValue { av.volume = level; armed?.player.volume = level } } }
+    @ObservationIgnored private var playingURL: URL?
+    @ObservationIgnored private var loadSerial = 0
+    @ObservationIgnored private var awaitingPlayer = false                // the song's file is being opened; `av` is still the last song's
+    // The position is never asked of AVPlayer on the main thread: while a player is starting, that
+    // call waits on the player's own lock for tens of milliseconds. The player reports its position
+    // ten times a second on a queue of its own, and the main thread reads the last report.
+    @ObservationIgnored private let clock = Clock()
+    @ObservationIgnored private let clockQueue = DispatchQueue(label: "player clock", qos: .userInitiated)
+    @ObservationIgnored private var clockToken: (player: AVPlayer, token: Any)?
+    @ObservationIgnored private var itemDuration: Double?                 // the file's own word on its length, once it is open
+    @ObservationIgnored private var q = PlayQueue()
+    @ObservationIgnored private var queueUnsaved = false
+    @ObservationIgnored private var saving: Task<Void, Never>?
+    @ObservationIgnored private var contextNode: Node?
+    @ObservationIgnored private var contextPath: [String]?
+    @ObservationIgnored private var contextGeneration = [-1]
+    @ObservationIgnored private var failures = 0
+    @ObservationIgnored private var interrupted = false                   // something else took the sound while this was playing
+    @ObservationIgnored private var interruptedAt = 0.0
+    @ObservationIgnored private var interruptions = 0
+    @ObservationIgnored private var sessionActive = false
+    @ObservationIgnored private var held = false                          // a hand holds the song at its end, and the player has stopped there
+    @ObservationIgnored private var chaseTarget: Double?
+    @ObservationIgnored private var chasing = false
+    @ObservationIgnored private var pendingTime: Double?    // where we will be once the file has opened or the seek has landed
+    @ObservationIgnored private var itemObservers: [NSObjectProtocol] = []
+    @ObservationIgnored private var statusObservation: NSKeyValueObservation?
+    @ObservationIgnored private var saveTimer: Timer?
+    @ObservationIgnored private var artworkTask: Task<Void, Never>?
+    // The listening log: the song being heard and how long it has really sounded.
+    @ObservationIgnored private var heard: Track?
+    @ObservationIgnored private var listened = 0.0
+    @ObservationIgnored private var listenSince = 0.0
+    @ObservationIgnored private var heardStart = 0.0
+    @ObservationIgnored private var heardLogged = false
+    /// A listen that goes on after the song had to be opened anew: the app was closed in the middle of it, say.
+    private struct Listen { var song: String, listened: Double, start: Double, logged: Bool }
+    @ObservationIgnored private var carried: Listen?
+
+    private init() {
+        let nc = NotificationCenter.default
+        nc.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { note in
+            let type = (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt).flatMap(AVAudioSession.InterruptionType.init)
+            let resume = (note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt).map { AVAudioSession.InterruptionOptions(rawValue: $0).contains(.shouldResume) } ?? false
+            Task { @MainActor in Player.shared.interruption(began: type == .began, resume: resume) }
+        }
+        nc.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { note in
+            let reason = (note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt).flatMap(AVAudioSession.RouteChangeReason.init)
+            if reason == .oldDeviceUnavailable { Task { @MainActor in Player.shared.pause() } }       // headphones pulled out
+        }
+        nc.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: .main) { _ in
+            Task { @MainActor in Player.shared.startOver() }
+        }
+        nc.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
+            Task { @MainActor in Player.shared.saveState() }
+        }
+        setUpRemoteCommands()
+    }
+
+    // ---------- What is playing ----------
+
+    var time: Double {
+        if let p = pendingTime { return p }
+        let (t, at) = clock.read()
+        return max(0, t + (isPlaying ? min(unseen ? 1.2 : 0.3, max(0, CACurrentMediaTime() - at)) : 0))
+    }
+    var duration: Double {
+        itemDuration ?? current?.duration ?? 0            // never asked of the item on the spot: that can wait on its queue
+    }
+    var hasQueue: Bool { !q.isEmpty }
+
+    var context: Node? {
+        if contextGeneration != Library.shared.version {             // the library was rebuilt, or a playlist changed: find the same place in the tree as it is now
+            contextGeneration = Library.shared.version
+            if let path = contextPath { contextNode = Library.shared.node(keyPath: path) }
+        }
+        return contextNode
+    }
+    private func setContext(_ n: Node?) {
+        contextNode = n
+        contextPath = n?.keyPath
+        contextGeneration = Library.shared.version
+    }
+
+    // ---------- Queue ----------
+
+    func play(_ tracks: [Track], startAt index: Int?, context: Node?, shuffle wanted: Bool? = nil) {
+        guard !tracks.isEmpty else { return }
+        if let wanted { shuffle = wanted }
+        q.start(tracks, at: index, shuffle: shuffle)
+        queueUnsaved = true
+        setContext(context)
+        isPlaying = true; interrupted = false
+        load(at: 0)
+        announce(dir: 0, axis: 0)
+    }
+
+    /// All of an album, an artist, a folder …, in the order its page shows it in.
+    func playNode(_ node: Node, shuffle: Bool) {
+        play(node.shownTracks, startAt: shuffle ? nil : 0, context: node, shuffle: shuffle)
+    }
+
+    /// By hand, to the top of what is to come or to the bottom. With nothing there yet it plays.
+    func enqueue(_ tracks: [Track], _ place: PlayQueue.Place) {
+        guard !tracks.isEmpty else { return }
+        guard hasQueue else { play(tracks, startAt: 0, context: nil); return }
+        q.add(tracks, place)
+        queueChanged()
+    }
+
+    // The queue as the player's page shows it: its songs go by their places in it (see PlayQueue).
+    var coming: [Int] { Array(q.coming) }
+    var comingAgain: [Int] { repeatMode == 1 ? Array(q.again) : [] }
+    func queued(_ i: Int) -> Track? { q.songs.indices.contains(i) ? q.songs[i] : nil }
+    func byHand(_ i: Int) -> Bool { q.hand[i] != nil }
+
+    func playQueued(_ i: Int) {
+        guard q.jump(to: i) else { return }
+        isPlaying = true; interrupted = false
+        load(at: 0)
+        announce(dir: 0, axis: 0)
+    }
+    func requeue(_ i: Int, _ place: PlayQueue.Place) { q.move(i, place); queueChanged() }
+    func unqueue(_ i: Int) { q.take(out: i); queueChanged() }
+    func clearQueue() { q.clear(); queueChanged() }
+
+    private func queueChanged() {
+        if let a = armed, repeatMode == 2 || peekTrack(1)?.url != a.url { disarm() }
+        queueUnsaved = true
+        saveSoon()
+        queueSerial += 1
+        updateNowPlaying(full: false)
+        warmNeighbours()
+    }
+
+    /// The library has been read again: names and covers may be others now, and songs may be gone.
+    func libraryChanged() {
+        guard hasQueue, q.refresh(Library.shared.song) else { return }
+        if let t = q.current, let c = current, !t.looks(like: c) {
+            current = nil                                     // the same song counts as no change, and nobody would look again
+            current = t
+            change = TrackChange(serial: change.serial + 1)
+            updateNowPlaying(full: true)
+        }
+        queueChanged()
+    }
+
+    func peekTrack(_ d: Int) -> Track? { q.peek(d, round: repeatMode == 1) }
+
+    @discardableResult func step(_ d: Int) -> Bool {
+        guard q.step(d, round: repeatMode == 1) else { return false }
+        load(at: 0)
+        announce(dir: d, axis: 0)
+        return true
+    }
+
+    /// The context's next (or previous) sibling that has something to play, in the order their page shows them.
+    private func groupNeighbour(_ d: Int) -> Node? {
+        guard let ctx = context, let parent = ctx.parent, parent.kind != .root else { return nil }
+        let line = parent.shownItems
+        guard var i = line.firstIndex(where: { $0 === ctx }) else { return nil }
+        i += d
+        while i >= 0 && i < line.count {
+            let c = line[i]
+            if c.kind != .track && c.firstTrack != nil { return c }
+            i += d
+        }
+        return nil
+    }
+    private func tracks(ofGroup n: Node) -> [Track] { n.directTracks.isEmpty ? n.shownTracks : n.shownItems.compactMap(\.track) }
+
+    func peekGroup(_ d: Int) -> Track? { groupNeighbour(d).flatMap { tracks(ofGroup: $0).first } }
+    func peekGroupNode(_ d: Int) -> Node? { groupNeighbour(d) }
+
+    @discardableResult func stepGroup(_ d: Int) -> Bool {
+        guard let n = groupNeighbour(d) else { return false }
+        q.start(tracks(ofGroup: n), at: 0, shuffle: shuffle)
+        queueUnsaved = true
+        setContext(n)
+        load(at: 0)
+        announce(dir: d, axis: 1)
+        return true
+    }
+
+    private func announce(dir: Int, axis: Int) {
+        current = q.current
+        if hasCurrent != (current != nil) { hasCurrent = current != nil }
+        change = TrackChange(serial: change.serial + 1, dir: dir, axis: axis)
+        queueSerial += 1
+        updateNowPlaying(full: true)
+        saveSoon()
+        if !unseen, let next = peekTrack(1) { Task.detached(priority: .utility) { _ = await WaveformStore.shared.peaks(for: next) } }
+        warmNeighbours()
+    }
+
+    private nonisolated static func makePlayer(_ url: URL?) -> AVPlayer {
+        let p = AVPlayer()
+        p.automaticallyWaitsToMinimizeStalling = false       // local files: start at once
+        p.allowsExternalPlayback = false
+        if let url {
+            let item = AVPlayerItem(asset: AVURLAsset.song(url))
+            item.audioTimePitchAlgorithm = .timeDomain
+            p.replaceCurrentItem(with: item)
+        }
+        return p
+    }
+
+    /// Open the songs a swipe can lead to from here: the next two the way the last change went
+    /// first (a run of quick swipes keeps going that way), then the one behind and the groups on
+    /// either side. Each is made off the main thread, one at a time. With nobody looking there are no
+    /// swipes: the next song is enough.
+    private func warmNeighbours() {
+        let serial = queueSerial
+        let dir = change.dir < 0 ? -1 : 1
+        Task {
+            let wanted = unseen ? [peekTrack(1)] : [peekTrack(dir), peekTrack(dir * 2), peekTrack(-dir), peekGroup(dir), peekGroup(-dir)]
+            var urls: [URL] = []
+            for u in wanted.compactMap({ $0?.url }) where u != playingURL && !urls.contains(u) { urls.append(u) }
+            warm = warm.filter { urls.contains($0.key) }
+            for u in urls where warm[u] == nil && armed?.url != u {
+                let made = await Task.detached(priority: .userInitiated) { Handed(Self.makePlayer(u)) }.value
+                guard queueSerial == serial else { return }              // the song or the queue has changed again: that change opens its own
+                if u != playingURL, armed?.url != u { warm[u] = made.player }
+            }
+        }
+    }
+
+    // ---------- Sound ----------
+
+    private static let sessionQueue = DispatchQueue(label: "cadence.session", qos: .userInitiated)
+
+    /// Let the sounding player run. The first time, and whenever something else has had the sound in between, the system is
+    /// asked for it. It answers when it likes, so not on the main thread, which is drawing the player's opening just then.
+    private func sound() {
+        guard !sessionActive else { av.play(); return }
+        let turn = interruptions
+        Self.sessionQueue.async {
+            let s = AVAudioSession.sharedInstance()
+            try? s.setCategory(.playback, mode: .default, policy: .longFormAudio)
+            var given = true
+            do { try s.setActive(true) } catch { given = false; log.error("audio session: \(error.localizedDescription)") }
+            Task { @MainActor [given] in
+                let p = Player.shared
+                guard p.interruptions == turn else { return }                    // it has been taken away since
+                guard given else { p.interruption(began: true, resume: false); return }       // a call holds it: as if it had just interrupted
+                p.sessionActive = true
+                if p.isPlaying, !p.awaitingPlayer { p.av.play() }
+            }
+        }
+    }
+    /// Until the song can be heard, two seconds at the most. Whoever asked from outside the app waits for this: the phone may put it to sleep right after.
+    func untilHeard() async {
+        for _ in 0..<40 where isPlaying && (awaitingPlayer || !sessionActive || av.rate == 0) { try? await Task.sleep(for: .milliseconds(50)) }
+    }
+
+    // ---------- One song straight after the other ----------
+
+    /// A song that has been told when to start. What is done to its player is done on one queue, in order: starting can take a while.
+    private final class Armed: @unchecked Sendable {
+        static let queue = DispatchQueue(label: "cadence.next", qos: .userInitiated)
+        let url: URL, player: AVPlayer
+        private let lock = NSLock()
+        private var off = false, at: CMTime?
+        init(_ u: URL, _ p: AVPlayer) { url = u; player = p }
+
+        /// Have it ready to sound from its first sample, and start it when `item` has come to its end.
+        func follow(_ item: AVPlayerItem) {
+            let p = player
+            p.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero) { _ in
+                Self.queue.async {
+                    guard !self.isOff, p.currentItem?.status == .readyToPlay else { return }
+                    p.preroll(atRate: 1) { ready in
+                        Self.queue.async {
+                            guard ready, !self.isOff, let base = item.timebase, CMTimebaseGetRate(base) > 0, item.duration.isNumeric else { return }
+                            let end = CMSyncConvertTime(item.duration, from: base, to: CMClockGetHostTimeClock())
+                            guard end.isNumeric, end > CMClockGetTime(CMClockGetHostTimeClock()) else { return }
+                            p.setRate(1, time: .zero, atHostTime: end)
+                            self.lock.withLock { self.at = end }
+                        }
+                    }
+                }
+            }
+        }
+        private var isOff: Bool { lock.withLock { off } }
+        /// How long it has been sounding; nil: it was never started.
+        var since: Double? { lock.withLock { at.map { max(0, (CMClockGetTime(CMClockGetHostTimeClock()) - $0).seconds) } } }
+        func stop() { lock.withLock { off = true }; Self.queue.async { self.player.pause() } }
+    }
+
+    /// The song is about to end. Called again and again until it can be done.
+    private func arm() {
+        guard armed == nil, isPlaying, !awaitingPlayer, !isScrubbing, !held, pendingTime == nil, sessionActive, repeatMode != 2, !SleepTimer.shared.afterSong,
+              av.rate == 1, let item = av.currentItem, let next = peekTrack(1)?.url, next != playingURL,
+              let p = warm[next], p.currentItem?.status == .readyToPlay else { clock.again(); return }
+        warm[next] = nil
+        p.isMuted = Trial.on; p.volume = level
+        let a = Armed(next, p)
+        armed = a
+        a.follow(item)
+    }
+    /// Something else is to happen than was thought. That player is not used again: another is opened in its place.
+    private func disarm() {
+        guard let a = armed else { return }
+        armed = nil
+        a.stop()
+        clock.again()
+        warmNeighbours()
+    }
+    func stopsAfterSong() { disarm() }
+
+    private func load(at start: Double) {
+        let running = flowing && isPlaying ? armed : nil, since = running?.since
+        if since != nil { armed = nil } else { disarm() }
+        listenBegin(nil); carried = nil                       // the song that was sounding until now is settled
+        for o in itemObservers { NotificationCenter.default.removeObserver(o) }
+        itemObservers = []
+        statusObservation = nil
+        av.pause()
+        loadSerial += 1
+        awaitingPlayer = false
+        chaseTarget = nil; chasing = false; isScrubbing = false; held = false             // the hand was pulling at the song before
+        guard let track = q.current, let url = track.url else { av.replaceCurrentItem(with: nil); playingURL = nil; return }
+        pendingTime = start
+        clock.set(start)
+        itemDuration = nil
+        if let running, let since, running.url == url {      // it sounds already
+            take(running.player, for: url)
+            pendingTime = nil
+            begin(track, url, since: since)
+            return
+        }
+        running?.stop()
+        if url == playingURL, av.currentItem != nil { begin(track, url); return }          // the same song again
+        if let ready = warm.removeValue(forKey: url) {
+            take(ready, for: url)
+            begin(track, url)
+            return
+        }
+        // Not opened ahead (a run of swipes faster than files open, or a song picked from a list):
+        // it is opened off the main thread all the same, and starts a few milliseconds later.
+        let serial = loadSerial
+        awaitingPlayer = true
+        Task {
+            let made = await Task.detached(priority: .userInitiated) { Handed(Self.makePlayer(url)) }.value
+            guard loadSerial == serial else { return }        // another change has overtaken this one
+            awaitingPlayer = false
+            take(made.player, for: url)
+            begin(track, url)
+        }
+    }
+
+    /// Make `player` the one that sounds. The song just left is where a swipe back leads: it stays open, rewound.
+    private func take(_ player: AVPlayer, for url: URL) {
+        let old = av, oldURL = playingURL
+        av = player
+        playingURL = url
+        if let oldURL, oldURL != url, old.currentItem?.status == .readyToPlay { old.seek(to: .zero); warm[oldURL] = old }
+    }
+
+    /// Start the sounding player on its song, from `pendingTime`; or take it as it is, sounding for `since` already.
+    private func begin(_ track: Track, _ url: URL, since: Double? = nil) {
+        guard let item = av.currentItem else { return }
+        let start = since ?? pendingTime ?? 0
+        clock.end(.infinity)
+        if clockToken?.player !== av { watchClock() }
+        clock.set(start)
+        let asset = item.asset, serial = loadSerial           // what is reported about a song after the next one has begun is no longer of interest
+        Task {                                                // the file's own length, asked without waiting for it
+            guard let d = try? await asset.load(.duration).seconds, d.isFinite, d > 0, playingURL == url else { return }
+            itemDuration = d
+            clock.end(d)
+            if abs(d - track.duration) > 0.5 { seekSerial += 1 }     // the file knows better than its tags: have the strip redrawn
+        }
+        let nc = NotificationCenter.default
+        itemObservers.append(nc.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: item, queue: .main) { _ in
+            Task { @MainActor in if Player.shared.loadSerial == serial { Player.shared.finished() } }
+        })
+        itemObservers.append(nc.addObserver(forName: AVPlayerItem.failedToPlayToEndTimeNotification, object: item, queue: .main) { _ in
+            Task { @MainActor in if Player.shared.loadSerial == serial { Player.shared.failed() } }
+        })
+        statusObservation = item.observe(\.status, options: [.initial]) { item, _ in
+            let status = item.status
+            Task { @MainActor in
+                guard Player.shared.loadSerial == serial else { return }
+                if status == .failed { Player.shared.failed() }
+                else if status == .readyToPlay { Player.shared.ready(track) }
+            }
+        }
+        av.isMuted = Trial.on; av.volume = level
+        guard since == nil else { armSaveTimer(); return }
+        // Always placed: a player that was waiting may have been left anywhere.
+        av.seek(to: CMTime(seconds: start, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { _ in
+            Task { @MainActor in
+                let p = Player.shared
+                if p.pendingTime == start, p.playingURL == url { p.clock.set(start); p.pendingTime = nil }
+            }
+        }
+        if isPlaying { sound() }
+        armSaveTimer()
+    }
+
+    /// Hear from the player where it is: often while there is something to draw, once a second while nobody is looking,
+    /// so that the processor is left to sleep through a song played with the screen off.
+    private func watchClock() {
+        if let c = clockToken { c.player.removeTimeObserver(c.token) }
+        let clock = clock
+        let token = av.addPeriodicTimeObserver(forInterval: unseen ? CMTime(value: 1, timescale: 1) : CMTime(value: 1, timescale: 10), queue: clockQueue) { t in
+            guard t.seconds.isFinite else { return }
+            clock.set(t.seconds)
+            if clock.ending(t.seconds) { Task { @MainActor in Player.shared.arm() } }
+        }
+        clockToken = (av, token)
+    }
+    @ObservationIgnored var unseen = UIApplication.shared.applicationState == .background {
+        didSet {
+            guard unseen != oldValue else { return }
+            if clockToken != nil { watchClock() }
+            if !unseen, hasQueue { warmNeighbours() }
+        }
+    }
+
+    private func ready(_ t: Track) {
+        guard t == current else { return }
+        failures = 0
+        listenBegin(t)
+        if let c = carried, c.song == t.id { listened = c.listened; heardStart = c.start; heardLogged = c.logged }
+        carried = nil
+        listenMark()
+        updateNowPlaying(full: false)
+    }
+
+    private func failed() {
+        log.error("cannot play \(self.current?.title ?? "?")")
+        failures += 1
+        if isPlaying && failures < 5 && step(1) { return }
+        isPlaying = false
+        av.pause()                                            // of a file that is only half there the sound can run on
+        playingURL = nil                                      // this player will never sound: "play" opens the file anew
+        listenMark()
+        updateNowPlaying(full: false)
+        armSaveTimer(); saveState()
+    }
+
+    private func finished() {
+        if isScrubbing { held = true; return }                // what becomes of it is decided when the hand lets go
+        if SleepTimer.shared.songEnded() {                    // that was the last one for tonight: the next stands ready
+            isPlaying = false
+            if repeatMode != 2, step(1) { armSaveTimer(); saveState(); return }
+            stop()
+            return
+        }
+        if repeatMode == 2 {                                  // the same song again: a new listen
+            listenBegin(heard)
+            av.seek(to: .zero); if isPlaying { av.play() }
+            clock.set(0)
+            seekSerial += 1
+            listenMark()
+            updateNowPlaying(full: false)
+            return
+        }
+        flowing = true; defer { flowing = false }
+        if !step(1) { stop() }
+    }
+    /// The end of the queue: silent, rewound, on the last song.
+    private func stop() {
+        listenBegin(heard)
+        isPlaying = false
+        av.pause(); av.seek(to: .zero)
+        clock.set(0)
+        seekSerial += 1
+        updateNowPlaying(full: false)
+        armSaveTimer(); saveState()
+    }
+
+    func toggle() {
+        guard hasQueue else { return }
+        interrupted = false
+        disarm()
+        if !isPlaying, !awaitingPlayer, playingURL == nil {   // it could not be opened the last time: once more, and on to the next if it still cannot
+            failures = 0; isPlaying = true
+            load(at: time)
+            updateNowPlaying(full: false)
+            return
+        }
+        if pendingTime == nil { clock.set(time) }             // pin the position where it is: the reports stop while paused
+        isPlaying.toggle()
+        if !awaitingPlayer { if isPlaying { sound() } else { av.pause() } }
+        listenMark()
+        updateNowPlaying(full: false)
+        armSaveTimer()
+        if !isPlaying { saveState() }
+    }
+    func pause() { interrupted = false; if isPlaying { toggle() } }
+    func resume() { if !isPlaying { toggle() } }
+    /// Playing, or silent only because something has just taken the sound: a voice that says "pause" is heard by silencing the music first.
+    var isOn: Bool { isPlaying || interrupted && CACurrentMediaTime() - interruptedAt < 20 }
+
+    /// The player with its queue as it was left. A button on the headphones or an intent may be what has started the app: then there is nothing in it yet.
+    func ready() async -> Player {
+        if !hasQueue { await Library.shared.waitUntilLoaded(); restoreState() }
+        return self
+    }
+
+    func seek(to seconds: Double) {
+        let s = max(0, min(seconds, max(0, duration - 0.25)))
+        disarm()
+        pendingTime = s
+        seekSerial += 1
+        chaseTarget = nil
+        if awaitingPlayer { return }                          // it starts from there once it is open
+        if held { held = false; if isPlaying { sound() } }
+        av.seek(to: CMTime(seconds: s, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { _ in
+            Task { @MainActor in
+                let p = Player.shared
+                if p.pendingTime == s { p.clock.set(s); p.pendingTime = nil }
+                p.updateNowPlaying(full: false)
+            }
+        }
+    }
+
+    /// Scrubbing by hand: the position follows the hand at once, and the sound catches up as fast as
+    /// it can, one seek at a time. Finish with `seek(to:)`, which lands exactly.
+    func scrub(to seconds: Double) {
+        let s = max(0, min(seconds, max(0, duration - 0.25)))
+        disarm()
+        pendingTime = s
+        seekSerial += 1
+        if awaitingPlayer { return }
+        chaseTarget = s
+        if !chasing { chase() }
+    }
+    private func chase() {
+        guard let s = chaseTarget else { chasing = false; return }
+        chaseTarget = nil; chasing = true
+        let slack = CMTime(seconds: 0.15, preferredTimescale: 600), serial = loadSerial
+        av.seek(to: CMTime(seconds: s, preferredTimescale: 600), toleranceBefore: slack, toleranceAfter: slack) { _ in
+            Task { @MainActor in if Player.shared.loadSerial == serial { Player.shared.chase() } }
+        }
+        if held { held = false; if isPlaying { sound() } }
+    }
+
+    /// The usual rule of a "previous" button: early in a song it goes to the song before; later it starts this one again.
+    func previousOrRestart() {
+        if time > 3 || !step(-1) { seek(to: 0) }
+    }
+
+    func setShuffle(_ on: Bool) {
+        guard on != shuffle else { return }
+        shuffle = on
+        q.shuffle(on)                                         // the same song goes on playing; the rest is laid out anew around it
+        queueChanged()
+    }
+
+    func cycleRepeat() {
+        repeatMode = repeatMode == 2 ? 0 : repeatMode + 1
+        queueChanged()
+    }
+
+    /// A call, an alarm, another app's music: the sound has been taken away, and that is what is shown. It comes back by itself
+    /// if the system says it may and nobody has touched anything meanwhile. Often enough (another app plays on) no end is ever reported.
+    private func interruption(began: Bool, resume: Bool) {
+        if began {
+            sessionActive = false; interruptions += 1
+            disarm()
+            if isPlaying { toggle(); interrupted = true; interruptedAt = CACurrentMediaTime() }
+        } else {
+            let was = interrupted
+            interrupted = false
+            guard resume else { return }
+            if was { self.resume() } else if isPlaying, !awaitingPlayer { sound() }          // asked for in the meantime, by voice for one: now it can be heard
+        }
+    }
+
+    /// The phone's sound server has gone down and come back: every player made until now is dead. New ones, the same song, the same second,
+    /// and paused: it is for a person to start it again.
+    private func startOver() {
+        let at = time, listen = listen
+        isPlaying = false; interrupted = false; sessionActive = false; interruptions += 1
+        if let c = clockToken { c.player.removeTimeObserver(c.token); clockToken = nil }
+        warm = [:]; playingURL = nil; armed = nil
+        av = Self.makePlayer(nil)
+        guard hasQueue else { return }
+        load(at: at)
+        carried = listen
+        warmNeighbours()
+        updateNowPlaying(full: false)
+        armSaveTimer()
+    }
+
+    // ---------- Listening ----------
+    // A song counts once it has sounded for 40 % of its length, however that comes about: from the start, from the middle,
+    // one part over and over. Paused time and jumping ahead add nothing. Only songs of thirty seconds or more count.
+    // One listen is logged once. It lasts until another song starts, or the same one is started or repeated.
+
+    private func listenCheck() {
+        guard let heard, !heardLogged else { return }
+        let length = itemDuration ?? heard.duration           // the file knows better than its tags
+        guard length >= 30, listened >= length * 0.4 else { return }
+        heardLogged = true
+        Scrobbler.shared.record(heard, startedAt: heardStart)
+    }
+
+    private func listenMark() {
+        let now = CACurrentMediaTime()
+        if listenSince > 0 { listened += now - listenSince }
+        let sounding = heard != nil && isPlaying
+        listenSince = sounding ? now : 0
+        if sounding && heardStart == 0 { heardStart = Date().timeIntervalSince1970 }
+        listenCheck()
+    }
+
+    private var listen: Listen? {
+        listenMark()
+        return carried ?? heard.map { Listen(song: $0.id, listened: listened, start: heardStart, logged: heardLogged) }
+    }
+
+    private func listenBegin(_ t: Track?) {
+        listenMark()
+        heard = t
+        listened = 0; listenSince = 0; heardStart = 0; heardLogged = false
+    }
+
+    // ---------- Lock screen, Control Center, headphones ----------
+
+    // The system may call these handlers on any thread: they belong to no actor and hand the work to the main one.
+    nonisolated private func setUpRemoteCommands() {
+        let c = MPRemoteCommandCenter.shared()
+        func on(_ command: MPRemoteCommand, _ action: @escaping @Sendable @MainActor (Double, Int) -> Void) {
+            command.isEnabled = true
+            command.addTarget { event in
+                var seconds = 0.0, mode = 0
+                if let e = event as? MPChangePlaybackPositionCommandEvent { seconds = e.positionTime }
+                if let e = event as? MPChangeShuffleModeCommandEvent { mode = e.shuffleType == .off ? 0 : 1 }
+                if let e = event as? MPChangeRepeatModeCommandEvent { mode = e.repeatType == .off ? 0 : (e.repeatType == .all ? 1 : 2) }
+                Task { @MainActor in
+                    if !Player.shared.hasQueue { _ = await Player.shared.ready() }
+                    action(seconds, mode)
+                }
+                return .success
+            }
+        }
+        on(c.playCommand) { _, _ in Player.shared.resume() }
+        on(c.pauseCommand) { _, _ in Player.shared.pause() }
+        on(c.togglePlayPauseCommand) { _, _ in Player.shared.toggle() }
+        on(c.nextTrackCommand) { _, _ in Player.shared.step(1) }
+        on(c.previousTrackCommand) { _, _ in Player.shared.previousOrRestart() }
+        on(c.changePlaybackPositionCommand) { seconds, _ in Player.shared.seek(to: seconds) }
+        on(c.changeShuffleModeCommand) { _, mode in Player.shared.setShuffle(mode != 0) }
+        on(c.changeRepeatModeCommand) { _, mode in
+            for _ in 0..<3 where Player.shared.repeatMode != mode { Player.shared.cycleRepeat() }
+        }
+    }
+
+    nonisolated private static func artwork(_ image: UIImage) -> MPMediaItemArtwork {
+        MPMediaItemArtwork(boundsSize: image.size) { _ in image }      // called on any thread: must not belong to the main actor
+    }
+
+    private func updateNowPlaying(full: Bool) {
+        let center = MPNowPlayingInfoCenter.default()
+        guard let t = current else { center.nowPlayingInfo = nil; return }
+        var info: [String: Any] = full ? [:] : (center.nowPlayingInfo ?? [:])
+        info[MPMediaItemPropertyTitle] = t.title
+        info[MPMediaItemPropertyArtist] = t.artistName
+        info[MPMediaItemPropertyAlbumTitle] = t.album
+        info[MPMediaItemPropertyPlaybackDuration] = duration
+        info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = time
+        info[MPNowPlayingInfoPropertyPlaybackRate] = isPlaying ? 1.0 : 0.0
+        info[MPNowPlayingInfoPropertyDefaultPlaybackRate] = 1.0
+        info[MPNowPlayingInfoPropertyPlaybackQueueIndex] = q.pos
+        info[MPNowPlayingInfoPropertyPlaybackQueueCount] = q.order.count
+        info[MPNowPlayingInfoPropertyMediaType] = MPNowPlayingInfoMediaType.audio.rawValue
+        if full, let img = ArtStore.shared.cached(t, px: 600) { info[MPMediaItemPropertyArtwork] = Self.artwork(img) }          // no gap where the same album goes on
+        center.nowPlayingInfo = info
+        let c = MPRemoteCommandCenter.shared()
+        c.changeShuffleModeCommand.currentShuffleType = shuffle ? .items : .off
+        c.changeRepeatModeCommand.currentRepeatType = repeatMode == 0 ? .off : (repeatMode == 1 ? .all : .one)
+        guard full else { return }
+        artworkTask?.cancel()
+        guard info[MPMediaItemPropertyArtwork] == nil else { return }
+        artworkTask = Task {
+            var img = await ArtStore.shared.image(t, px: 600)
+            if img == nil { img = await Task.detached { Sleeve.image(Sleeve.name(t, ""), px: 600).map { UIImage(cgImage: $0) } }.value }     // no cover: the one the app draws for it
+            guard let img, !Task.isCancelled, Player.shared.current == t else { return }
+            var now = center.nowPlayingInfo ?? [:]
+            now[MPMediaItemPropertyArtwork] = Player.artwork(img)
+            center.nowPlayingInfo = now
+        }
+    }
+
+    // ---------- Remembering where we were ----------
+    // A paused app in the background can be ended by the system at any time, so every launch picks
+    // up exactly where the last one stopped: same queue, same track, same second, paused.
+
+    private func armSaveTimer() {
+        if isPlaying && saveTimer == nil {
+            let t = Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { _ in
+                Task { @MainActor in
+                    Player.shared.saveState()
+                    Scrobbler.shared.sync()
+                }
+            }
+            t.tolerance = 6                                   // whenever the processor is awake anyway
+            saveTimer = t
+        } else if !isPlaying, let t = saveTimer { t.invalidate(); saveTimer = nil }
+    }
+
+    /// A run of swipes is one change. With nobody looking at once: the app may be put to sleep the moment this is done.
+    private func saveSoon() {
+        saving?.cancel()
+        if unseen { saveState(); return }
+        saving = Task { try? await Task.sleep(for: .seconds(2)); if !Task.isCancelled { saveState() } }
+    }
+
+    nonisolated private static let queueFile = Library.dataDir.appending(path: "queue.plist")
+    private static let files = DispatchQueue(label: "cadence.queue", qos: .userInitiated)
+
+    /// Where we are goes into the settings, often. The queue itself, which may be thousands of songs, only when it is another one.
+    func saveState() {
+        guard let t = current, !Trial.on else { return }
+        var state: [String: Any] = ["track": t.id, "time": time, "shuffle": shuffle, "repeat": repeatMode, "context": contextPath ?? [], "hasContext": contextPath != nil, "pos": q.pos]
+        if let l = listen, l.song == t.id { state["listened"] = l.listened; state["listenStart"] = l.start; state["listenLogged"] = l.logged }
+        UserDefaults.standard.set(state, forKey: "player")
+        guard queueUnsaved else { return }
+        queueUnsaved = false
+        let q = q
+        Self.files.async { if let data = try? PropertyListEncoder.binary.encode(q.kept) { try? data.write(to: Self.queueFile, options: .atomic) } }
+    }
+
+    @discardableResult func restoreState() -> Bool {
+        if hasQueue { return true }
+        guard let state = UserDefaults.standard.dictionary(forKey: "player"), let id = state["track"] as? String else { return false }
+        let lib = Library.shared
+        var ctx = (state["hasContext"] as? Bool ?? false) ? lib.node(keyPath: state["context"] as? [String] ?? []) : nil
+        let wasShuffled = state["shuffle"] as? Bool ?? false
+        if let data = try? Data(contentsOf: Self.queueFile), let kept = try? PropertyListDecoder().decode(PlayQueue.Kept.self, from: data),
+           let was = PlayQueue(kept, on: id, near: state["pos"] as? Int ?? 0, lib.song) {
+            q = was                                           // as it was, with what was added by hand and in the same shuffled order
+        } else {
+            if ctx == nil { ctx = lib.root.child(key: "songs") }
+            guard let ctx else { return false }
+            var ts = ctx.directTracks
+            var at = ts.firstIndex { $0.id == id }
+            if at == nil { ts = ctx.allTracks; at = ts.firstIndex { $0.id == id } }
+            guard let at else { return false }                // the file is gone
+            q.start(ts, at: at, shuffle: wasShuffled)
+            queueUnsaved = true
+        }
+        shuffle = q.shuffled
+        repeatMode = state["repeat"] as? Int ?? 0
+        setContext(ctx)
+        isPlaying = false
+        load(at: state["time"] as? Double ?? 0)
+        carried = Listen(song: id, listened: state["listened"] as? Double ?? 0, start: state["listenStart"] as? Double ?? 0, logged: state["listenLogged"] as? Bool ?? false)
+        announce(dir: 0, axis: 0)
+        return true
+    }
+}
+
+/// The last position the sounding player reported, and when. Written on the player's clock queue, read on the main thread.
+private final class Clock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var time = 0.0, at = 0.0
+    func set(_ t: Double) { lock.lock(); time = t; at = CACurrentMediaTime(); lock.unlock() }
+    func read() -> (Double, Double) { lock.lock(); defer { lock.unlock() }; return (time, at) }
+
+    // The song's last few seconds. That they have begun is said once, and again when asked to.
+    private var length = Double.infinity, said = false
+    func end(_ t: Double) { lock.lock(); length = t; said = false; lock.unlock() }
+    func again() { lock.lock(); said = false; lock.unlock() }
+    func ending(_ t: Double) -> Bool { lock.lock(); defer { lock.unlock() }; guard !said, t > length - 6, t < length - 0.6 else { return false }; said = true; return true }
+}
+
+/// Carries a player that was made on another thread back to the main one, which is the only one to use it from then on.
+private struct Handed: @unchecked Sendable {
+    let player: AVPlayer
+    init(_ p: AVPlayer) { player = p }
+}

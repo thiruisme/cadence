@@ -1,0 +1,2 @@
+// Mine.xcconfig is yours alone and never committed. It holds one line: DEVELOPMENT_TEAM = <your team ID>
+#include? "Mine.xcconfig"
