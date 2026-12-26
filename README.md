@@ -1,9 +1,9 @@
-<a href="docs/film.mp4"><img src="docs/film.webp" width="100%" alt="Cadence playing song after song, each one a poster in the colours of its cover"></a>
+<a href="docs/film.mp4?raw=true"><img src="docs/film.webp" width="100%" alt="Cadence playing song after song, each one a poster in the colours of its cover"></a>
 
 <h1 align="center">Cadence</h1>
 <p align="center">A music player for iPhone that turns every song into a poster.<br>
 It plays the music you own. No account, no ads.</p>
-<p align="center"><b><a href="docs/film.mp4">Watch the film with sound</a></b></p>
+<p align="center"><b><a href="docs/film.mp4?raw=true">Download the film with sound</a></b><br>63 seconds, 9 MB</p>
 
 <p><a href="#player"><img src="docs/menu-player.webp" width="100%" align="top" alt="Player"></a><a href="#swipes"><img src="docs/menu-swipes.webp" width="100%" align="top" alt="Swipes"></a><a href="#search"><img src="docs/menu-search.webp" width="100%" align="top" alt="Search"></a><a href="#icons"><img src="docs/menu-icons.webp" width="100%" align="top" alt="Icons"></a><a href="#build"><img src="docs/menu-build.webp" width="100%" align="top" alt="Build"></a></p>
 
