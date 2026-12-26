@@ -1,103 +1,86 @@
-<a href="docs/film.mp4?raw=true"><img src="docs/film.webp" width="100%" alt="Cadence playing song after song, each one a poster in the colours of its cover"></a>
-
 <h1 align="center">Cadence</h1>
-<p align="center">A music player for iPhone that turns every song into a poster.<br>
-It plays the music you own. No account, no ads.</p>
-<p align="center"><b><a href="docs/film.mp4?raw=true">Download the film with sound</a></b><br>63 seconds, 9 MB</p>
+<p align="center">A music player for iPhone that draws every song as a poster.</p>
+
+<p><img src="docs/film.webp" width="100%" alt="Songs playing in Cadence"></p>
 
 <p><a href="#player"><img src="docs/menu-player.webp" width="100%" align="top" alt="Player"></a><a href="#swipes"><img src="docs/menu-swipes.webp" width="100%" align="top" alt="Swipes"></a><a href="#search"><img src="docs/menu-search.webp" width="100%" align="top" alt="Search"></a><a href="#icons"><img src="docs/menu-icons.webp" width="100%" align="top" alt="Icons"></a><a href="#build"><img src="docs/menu-build.webp" width="100%" align="top" alt="Build"></a></p>
 
 ## Player
 
-The cover picks the colours. The title is cut to fill the page. One of **8 patterns** moves to the beat behind it.
+The colours come from the album cover. There are 8 background patterns, and they move with the beat.
 
-![Four songs playing, each with its own colours, pattern and lettering](docs/player.webp)
+![Four songs playing in Cadence](docs/player.webp)
 
-Pull the waveform to move through the song. Tap anywhere else to go back.
+Drag the waveform to seek. Tap anywhere else to go back to the list.
 
 ## Swipes
 
-**7 swipes** do most of the work.
-
-![Swiping to the next song, to the next album, and up to the queue](docs/swipes.webp)
+![Next song, next album, and the queue](docs/swipes.webp)
 
 | Where | Swipe | |
 |---|:-:|---|
-| On the cover | ← | Next song |
+| Cover | ← | Next song |
 | | → | Previous song |
 | | ↑ | Next album |
 | | ↓ | Previous album |
-| Below the cover | ↑ | The queue |
-| On a song in a list | → | Play it next |
-| | ← | Play it last |
+| Below the cover | ↑ | Queue |
+| Song in a list | → | Play next |
+| | ← | Play last |
 
 ## Search
 
-Pull down on the home page and type it the way it sounds. `mazhai` finds மழை, and `amaoto` finds 雨音.
+Pull down on the home page to search. Tamil and Japanese titles can be typed in Latin letters: `mazhai` finds மழை, `amaoto` finds 雨音.
 
-![Searching for a Tamil song and a Japanese song in Latin letters](docs/search.webp)
+![Search results for mazhai and amaoto](docs/search.webp)
 
 ## Icons
 
-**154 icons**: 14 designs in 11 colours. Pick yours in the options.
+14 designs in 11 colours. Change the icon in the options.
 
 <details>
-<summary><b>Show me all of them</b></summary>
+<summary>All 154 icons</summary>
 <br>
 
 ![All 154 icons](docs/icons.webp)
 
 </details>
 
-## Everything else
+## Features
 
-![The home page, the albums by year, and the queue under the player](docs/pages.webp)
+![Home page, albums and queue](docs/pages.webp)
 
-<details>
-<summary><b>What it does</b></summary>
-
-- Gapless playback, shuffle and repeat
-- Playlists and favourites
-- A queue you can add to from any list
-- Albums by year, title or artist, with a strip down the side to jump through them
-- A sleep timer, in minutes or at the end of the song
-- Siri and Shortcuts: play, pause, skip, next album, shuffle everything
-- Sends what you listen to to [ListenBrainz](https://listenbrainz.org), if you sign in
-- Titles in Latin, Tamil and Japanese each get their own lettering
-
-</details>
+- Gapless playback
+- Playlists, favourites and a queue
+- Sort by year, title, artist or length, with a scrubber on long lists
+- Sleep timer
+- Siri and Shortcuts
+- [ListenBrainz](https://listenbrainz.org) scrobbling
 
 <details>
-<summary><b>What it plays</b></summary>
+<summary>Supported files</summary>
+<br>
 
-MP3, AAC, Apple Lossless, FLAC, WAV, AIFF and CAF files. Add them from the options, or put them in Cadence's folder with Finder or the Files app. Folders stay folders.
+MP3, AAC, ALAC, FLAC, WAV, AIFF and CAF.
 
-It also plays the songs in your phone's Music library. Songs from an Apple Music subscription are locked by Apple, so they don't show up, even when they are downloaded.
-
-</details>
-
-<details>
-<summary><b>What it knows about you</b></summary>
-
-Your music stays on your phone. Nothing is sent anywhere unless you sign in to ListenBrainz. The whole answer is in [PRIVACY.md](PRIVACY.md).
+Add them from the options, or copy them into the Cadence folder with Finder or the Files app. Songs in the Music library also show up, except Apple Music downloads, which are DRM-protected.
 
 </details>
 
 ## Build
 
-Cadence isn't on the App Store yet, so for now you build it yourself. It is Swift, SwiftUI and Metal, with **0 dependencies**. You need Xcode 26 and an iPhone on iOS 26, or the Simulator.
+Needs Xcode 26 and iOS 26. No dependencies.
 
-1. Open `Cadence.xcodeproj`, choose a simulator and run it.
-2. For your own iPhone, make a file called `Mine.xcconfig` in `Signing` with one line in it. Git ignores this file.
+1. Open `Cadence.xcodeproj` and run it in the Simulator.
+2. To run it on an iPhone, create `Signing/Mine.xcconfig` with your team ID. Git ignores this file.
 
    ```
-   DEVELOPMENT_TEAM = <your team ID>
+   DEVELOPMENT_TEAM = XXXXXXXXXX
    ```
 
-3. Change the bundle identifier in `project.yml` to one of your own, then run [`xcodegen`](https://github.com/yonaskolb/XcodeGen). Run it again whenever you add or remove files.
+3. Change the bundle identifier in `project.yml` and run [`xcodegen`](https://github.com/yonaskolb/XcodeGen).
 
-## Credits
+## Licence
 
-The lettering uses [Coiny](https://fonts.google.com/specimen/Coiny), [Oi](https://fonts.google.com/specimen/Oi) and [Mochiy Pop P One](https://fonts.google.com/specimen/Mochiy+Pop+P+One), under the SIL Open Font License. The licences are in [`Cadence/Fonts`](Cadence/Fonts).
+[MIT](LICENSE). The fonts, Coiny, Oi and Mochiy Pop P One, are under the [SIL Open Font License](Cadence/Fonts).
 
-The songs, artists and covers in the film and the pictures are made up.
+The songs and artists in the screenshots are fictional. [Privacy policy](PRIVACY.md).
