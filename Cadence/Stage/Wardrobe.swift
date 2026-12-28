@@ -17,24 +17,25 @@ final class Wardrobe {
     private var maps: [String: SongMap] = [:]
     private var loading: Set<String> = []
     private var dressed: [String: Track] = [:]                          // the songs as they were when this was made for them
-    private var box = CGSize.zero, line = Credits.Room(), scale: CGFloat = 3
+    struct Room: Equatable, Sendable { var title = CGSize.zero, print = Credits.Room() }
+    private var fits: [String: Room] = [:]                              // the size each of these was made for
+    private var rooms: [Room] = [], scale: CGFloat = 3                // one for each way the page can be laid out
     var changed: (() -> Void)?
 
     init(device: MTLDevice) { self.device = device }
 
     /// The room a song's name has to fill, and its credits. What was set for another size is set again.
-    func room(title: CGSize, print: Credits.Room, scale: CGFloat) {
-        guard title != box || print != line || scale != self.scale else { return }
-        box = title; line = print; self.scale = scale
-        titles = [:]; prints = [:]
+    func room(_ r: [Room], scale: CGFloat) {
+        guard r != rooms || scale != self.scale else { return }
+        rooms = r; self.scale = scale          // what there is stays on the page until the new is made
     }
 
     /// Songs with a cover share it by `artKey`; music without one gets a picture made from its album's name.
     private func key(_ t: Track) -> String { t.hasArt ? t.artKey : "P|\(t.albumName)" }
 
     func cover(_ t: Track?) -> MTLTexture? { t.flatMap { covers[key($0)] } }
-    func title(_ t: Track?) -> TypeArt? { t.flatMap { titles[$0.id] } }
-    func print(_ t: Track?) -> Credits? { t.flatMap { prints[$0.id] } }
+    func title(_ t: Track?, _ room: Int = 0) -> TypeArt? { t.flatMap { titles["\(room)|\($0.id)"] } }
+    func print(_ t: Track?, _ room: Int = 0) -> Credits? { t.flatMap { prints["\(room)|\($0.id)"] } }
     func score(_ t: Track?) -> Score? { t.flatMap { scores[$0.id] } }
     func map(_ t: Track?) -> SongMap? { t.flatMap { maps[$0.id] } }
 
@@ -42,8 +43,9 @@ final class Wardrobe {
     func keep(_ tracks: [Track]) {
         let art = Set(tracks.map(key)), ids = Set(tracks.map(\.id))
         covers = covers.filter { art.contains($0.key) }
-        titles = titles.filter { ids.contains($0.key) }
-        prints = prints.filter { ids.contains($0.key) }
+        titles = titles.filter { ids.contains(String($0.key.dropFirst(2))) }
+        prints = prints.filter { ids.contains(String($0.key.dropFirst(2))) }
+        fits = fits.filter { ids.contains(String($0.key.dropFirst(3))) }
         scores = scores.filter { ids.contains($0.key) }
         maps = maps.filter { ids.contains($0.key) }
         dressed = dressed.filter { ids.contains($0.key) }
@@ -53,23 +55,26 @@ final class Wardrobe {
 
     /// `playing`: it is the one on stage. A very long file is only gone through for that one, not for a swipe that may never come.
     func want(_ t: Track, playing: Bool = false) {
-        if let was = dressed[t.id], !was.looks(like: t) { titles[t.id] = nil; prints[t.id] = nil; maps[t.id] = nil; scores[t.id] = nil }           // its tags or its file have changed
+        if let was = dressed[t.id], !was.looks(like: t) { for n in 0..<2 { titles["\(n)|\(t.id)"] = nil; prints["\(n)|\(t.id)"] = nil }; maps[t.id] = nil; scores[t.id] = nil }           // its tags or its file have changed
         dressed[t.id] = t
-        let device = Carried(value: device), scale = scale, box = box, line = line
+        let device = Carried(value: device), scale = scale
         let k = key(t)
         make("cover " + k, unless: covers[k] != nil, .userInitiated) {
             let image = await ArtStore.shared.cgImage(t, px: 1024) ?? Sleeve.image(Sleeve.name(t, ""), px: 1024)
             return image.flatMap { Self.upload($0, device.value) }
         } keep: { self.covers[k] = $0 }
-        if box.width > 0 {
-            make("title \(t.id) \(box)", unless: titles[t.id] != nil, .userInitiated) {
-                TypeArt.title(t.title, box: box, scale: scale, device: device.value)
-            } keep: { if self.box == box { self.titles[t.id] = $0 } }
-        }
-        if line.width > 0 {
-            make("print \(t.id) \(line)", unless: prints[t.id] != nil, .userInitiated) {
-                TypeArt.credits(t.trackNo > 0 ? String(t.trackNo) : "", t.artistName, PosterType.plain(t.albumName), line, scale: scale, device: device.value)
-            } keep: { if self.line == line { self.prints[t.id] = $0 } }
+        for (n, r) in rooms.enumerated() {
+            let key = "\(n)|\(t.id)"
+            if r.title.width > 0 {
+                make("title \(key) \(r.title)", unless: titles[key] != nil && fits["t" + key] == r, .userInitiated) {
+                    TypeArt.title(t.title, box: r.title, scale: scale, device: device.value)
+                } keep: { if self.rooms.indices.contains(n), self.rooms[n] == r { self.titles[key] = $0; self.fits["t" + key] = r } }
+            }
+            if r.print.width > 0 {
+                make("print \(key) \(r.print)", unless: prints[key] != nil && fits["p" + key] == r, .userInitiated) {
+                    TypeArt.credits(t.trackNo > 0 ? String(t.trackNo) : "", t.artistName, PosterType.plain(t.albumName), r.print, scale: scale, device: device.value)
+                } keep: { if self.rooms.indices.contains(n), self.rooms[n] == r { self.prints[key] = $0; self.fits["p" + key] = r } }
+            }
         }
         guard playing || t.duration < 1200 else { return }
         make("map " + t.id, unless: maps[t.id] != nil, .utility) {

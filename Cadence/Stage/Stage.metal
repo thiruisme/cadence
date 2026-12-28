@@ -99,6 +99,8 @@ struct Page {
     float4 live[4];
     float4 ground, first, second, block;
     float4 hidden;      // left, top, right, bottom of what the cover lies on
+    float4 parts;       // where the pattern ends to the right, and where the strip along the foot begins
+    float4 third;       // the strip
 };
 struct Flat { float4 at [[position]]; float2 p; };
 
@@ -121,9 +123,10 @@ fragment float4 pageF(Flat in [[stage_in]], constant Page &g [[buffer(0)]], cons
     float px = g.size.w;
     float3 colour;
     if (all(in.p > g.hidden.xy) && all(in.p < g.hidden.zw)) return float4(0, 0, 0, 1);         // the cover is printed over this
-    if (p.y < g.size.z) {
+    if (p.y >= g.parts.y) colour = g.third.rgb;
+    else if (p.y < g.size.z && p.x < g.parts.x) {
         Steps val = { rows, g.live, g.song.w };
-        colour = pattern(p, g.size.xz, g.place.zw, int(g.song.x), g.song.y, g.song.z, val, g.ground.rgb, g.first.rgb, g.second.rgb, px) * grain(in.p / px * 0.6);
+        colour = pattern(p, float2(g.parts.x, g.size.z), g.place.zw, int(g.song.x), g.song.y, g.song.z, val, g.ground.rgb, g.first.rgb, g.second.rgb, px) * grain(in.p / px * 0.6);
     } else colour = g.block.rgb;
     return float4(colour, 1);
 }
@@ -209,6 +212,16 @@ struct Still {
     float seed;
     float operator()(int r, int b) const { return 0.12 + 0.88 * hash(float2(float(r) * 0.137 + seed * 0.0173, float(b) * 0.291 + 0.7)); }
 };
+
+/// A slice of the strip that runs down beside an album's songs: a narrow window on the middle of a pattern as large as the player's.
+/// `from` is where the slice begins in the whole of it, `at` the step the pattern has got to.
+[[stitchable]] half4 spinePattern(float2 p, half4 c, float2 size, float from, float kind, float seed, float at, half4 bg, half4 a, half4 b) {
+    Still val = { seed };
+    float2 area = float2(402, size.y);
+    p += float2((area.x - size.x) * 0.5, from);
+    float3 colour = pattern(p, area, area * 0.5, int(kind), at, 0.0, val, float3(bg.rgb), float3(a.rgb), float3(b.rgb), 0.34) * grain(p * 1.8);
+    return half4(half3(colour), 1) * c.a;
+}
 
 [[stitchable]] half4 posterPattern(float2 p, half4 c, float2 size, float kind, float seed, half4 bg, half4 a, half4 b) {
     Still val = { seed };

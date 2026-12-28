@@ -9,6 +9,7 @@ struct Look: Equatable, Sendable {
     var ground: RGB, first: RGB, second: RGB          // the pattern: what it is printed on, and the two ends of its gradient
     var block: RGB, type: RGB                         // the flat part, and the letters on it
     var ink: RGB, loud: RGB
+    var third: RGB                                    // on two pages: the strip along the foot of both
     static let patterns = 8
 
     init(_ p: Palette, name: String, number: Int = 0) {
@@ -29,6 +30,8 @@ struct Look: Equatable, Sendable {
         loud = hot
         let on = block
         type = [dark, pale].max { $0.contrast(on) < $1.contrast(on) }!
+        let ground = ground, others = [shade, dark, base, pale].filter { $0 != on && $0 != ground }
+        third = others.first { $0.contrast(on) > 1.25 && $0.contrast(ground) > 1.15 } ?? others.first ?? dark
     }
 }
 

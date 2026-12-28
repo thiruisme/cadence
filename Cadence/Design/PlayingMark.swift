@@ -9,7 +9,7 @@ import UIKit
 struct PlayingMark: View {
     let ink: Color
     var body: some View {
-        Bars(on: Player.shared.isPlaying && !AppModel.shared.playerOpen, ink: ink).frame(width: Bars.wide, height: Bars.high).accessibilityHidden(true)
+        Bars(on: Player.shared.isPlaying && !AppModel.shared.playerOpen && !Motion.shared.still, ink: ink).frame(width: Bars.wide, height: Bars.high).accessibilityHidden(true)
     }
 
     private struct Bars: UIViewRepresentable {

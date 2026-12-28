@@ -142,6 +142,8 @@ final class ScrollTest: NSObject {
         guard let v else { return nil }
         if let c = v as? UICollectionView, c.window != nil, c.bounds.height > 300 { return c }
         for s in v.subviews.reversed() { if let f = find(s) { return f } }
+        // The pages on two pages are not collection views.
+        if AppModel.shared.wide, let c = v as? UIScrollView, c.window != nil, c.bounds.height > 300, c.contentSize.height > c.bounds.height * 2 { return c }
         return nil
     }
 }

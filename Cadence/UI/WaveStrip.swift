@@ -20,11 +20,12 @@ struct WaveStrip: UIViewRepresentable {
     var signs = false                               // the needle turns into a play sign when the song rests
     var live = true                                 // on screen
     var handles = true                              // can be pulled and tapped
+    var bar = false                                 // in the bar at the foot of a page: pulled as anywhere, but a tap or a swipe up opens the player
     private let player = Player.shared
 
-    init(played: Color, ahead: Color, needle: Color, pitch: CGFloat = 5, tall: CGFloat = 58, top: CGFloat = 0, mirror: CGFloat = 0, overshoot: CGFloat = 0, signs: Bool = false, live: Bool = true, handles: Bool = true) {
+    init(played: Color, ahead: Color, needle: Color, pitch: CGFloat = 5, tall: CGFloat = 58, top: CGFloat = 0, mirror: CGFloat = 0, overshoot: CGFloat = 0, signs: Bool = false, live: Bool = true, handles: Bool = true, bar: Bool = false) {
         self.played = played; self.ahead = ahead; self.needle = needle
-        self.pitch = pitch; self.tall = tall; self.top = top; self.mirror = mirror; self.overshoot = overshoot; self.signs = signs; self.live = live; self.handles = handles
+        self.pitch = pitch; self.tall = tall; self.top = top; self.mirror = mirror; self.overshoot = overshoot; self.signs = signs; self.live = live; self.handles = handles; self.bar = bar
     }
 
     func makeUIView(context: Context) -> WaveView { WaveView() }
@@ -32,6 +33,7 @@ struct WaveStrip: UIViewRepresentable {
         v.set(pitch: pitch, tall: tall, top: top, mirror: mirror, overshoot: overshoot)
         v.set(played: UIColor(played), ahead: UIColor(ahead), needle: UIColor(needle))
         v.signs = signs
+        v.bar = bar
         v.isUserInteractionEnabled = handles
         v.isAccessibilityElement = handles
         v.sync(player.current, playing: player.isPlaying, seeks: player.seekSerial, live: live)
@@ -48,6 +50,7 @@ final class WaveView: UIView {
     private var peaks: [UInt8]?
     private var loading: Task<Void, Never>?
     fileprivate var signs = false
+    fileprivate var bar = false { didSet { if bar != oldValue { accessibilityTraits = bar ? [.adjustable, .updatesFrequently] : [.button, .adjustable, .updatesFrequently] } } }
     private var live = false, resting = false        // resting: the needle is a play sign
     private var sized = CGSize.zero, stale = false
     private var shown = 0.0                          // how far the song under the needle is, 0...1
@@ -80,9 +83,9 @@ final class WaveView: UIView {
     }
 
     // ----- For whoever cannot see it: one button that plays and stops, and winds the song by ten seconds -----
-    override var accessibilityLabel: String? { get { player.isPlaying ? "Pause" : "Play" } set {} }
+    override var accessibilityLabel: String? { get { bar ? "Song position" : player.isPlaying ? "Pause" : "Play" } set {} }
     override var accessibilityValue: String? { get { "\(formatTime(player.time)) of \(formatTime(player.duration))" } set {} }
-    override func accessibilityActivate() -> Bool { player.toggle(); return true }
+    override func accessibilityActivate() -> Bool { if bar { AppModel.shared.openPlayer() } else { player.toggle() }; return true }
     override func accessibilityIncrement() { player.seek(to: min(player.duration, player.time + 10)) }
     override func accessibilityDecrement() { player.seek(to: max(0, player.time - 10)) }
     required init?(coder: NSCoder) { fatalError() }
@@ -104,8 +107,11 @@ final class WaveView: UIView {
     func sync(_ t: Track?, playing: Bool, seeks: Int, live: Bool) {
         let same = t == track
         if !same {
+            // A finger that lies on it already goes on with the new song: a swipe to the next one and a pull can follow each other closely.
+            let still = touching && !lifting ? trail.last?.x : nil, was = moved
             track = t
             letGo()
+            if let still, t != nil { touching = true; caught = false; touchX = still; shown = now; if was { began = 0 } }          // and is no tap any more, once it has moved
             loading?.cancel()
             if let t {
                 loading = Task {
@@ -171,8 +177,9 @@ final class WaveView: UIView {
         windows[0].frame = CGRect(x: 0, y: top, width: mid, height: tall + mirror)
         windows[1].frame = CGRect(x: mid, y: top, width: bounds.width - mid, height: tall + mirror)
         CATransaction.commit()
+        let other = stale || strips[0].path == nil               // the outline does not change with the width
         if bounds.size != sized || stale { sized = bounds.size; stale = false; turn(animated: false) }       // not on every pass: that would cut the needle's turn short
-        redraw(animated: false)
+        if other { redraw(animated: false) }
         place()
     }
 
@@ -292,7 +299,8 @@ final class WaveView: UIView {
             }
             if abs(dy) > 12, abs(dy) > abs(p.x - down.x) * 1.2 {
                 if caught { land(); caught = false }
-                guard dy < 0 || Lift.shared.open else { touching = false; AppModel.shared.leavePlayer(); return }
+                guard AppModel.shared.playerOpen else { touching = false; if bar, dy < 0 { AppModel.shared.openPlayer() }; return }          // on a page of the library there is nothing to leave
+                guard !Lift.shared.aside, dy < 0 || Lift.shared.open else { touching = false; AppModel.shared.leavePlayer(); return }
                 lifting = true; down = p; trail = [(t.timestamp, p.y)]
                 Lift.shared.began()
                 return
@@ -321,7 +329,7 @@ final class WaveView: UIView {
         touching = false
         if lifting { endLift(); return }
         guard moved else {
-            if caught { land() } else if let t = touches.first, t.timestamp - began < 0.6 { player.toggle(); Haptics.shared.play(.give) }
+            if caught { land() } else if let t = touches.first, t.timestamp - began < 0.6 { if bar { AppModel.shared.openPlayer() } else { player.toggle(); Haptics.shared.play(.give) } }
             return
         }
         moved = false

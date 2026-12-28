@@ -28,7 +28,7 @@ struct NodeCover: View {
                 }
             }
         } else if node.kind == .playlist, n == 0 {
-            SleeveView(name: node.title).frame(width: side, height: side).accessibilityHidden(true)
+            SleeveView(name: node.title, side: side).frame(width: side, height: side).accessibilityHidden(true)
         } else {
             CoverTile(track: node.cover, name: node.title, side: side)
         }

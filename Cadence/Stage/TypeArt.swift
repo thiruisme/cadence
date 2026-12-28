@@ -7,7 +7,7 @@ import UIKit
 
 /// Who sings it, on what, and which song of it this is.
 struct Credits: @unchecked Sendable {
-    struct Room: Equatable, Sendable { var width: CGFloat = 0, label: CGFloat = 0, foot: CGFloat = 0 }      // across the page; how high the label is; how high the line under the title is
+    struct Room: Equatable, Sendable { var width: CGFloat = 0, label: CGFloat = 0, foot: CGFloat = 0, who: CGFloat? = nil }      // across the page; how high the label is; how high the line under the title is
     static let side: CGFloat = 40                      // kept free on either side of the artist's name, for shuffle and repeat
     static let heart: CGFloat = 40                     // and beside the album's, for the favourite sign
     var who: TypeArt?, album: TypeArt?, number: TypeArt?
@@ -78,9 +78,9 @@ final class TypeArt: @unchecked Sendable {
         var out = Credits()
         func wide(_ s: String, _ f: UIFont) -> CGFloat { ceil((s as NSString).size(withAttributes: [.font: f]).width) }
         if !who.isEmpty {
-            let text = who.uppercased(), most = room.width - Credits.side * 2
-            var font = PosterType.byline(text, 19)
-            let w = wide(text, font); if w > most { font = font.withSize(19 * max(0.66, most / w)) }
+            let text = who.uppercased(), most = room.who ?? room.width - Credits.side * 2, size: CGFloat = room.who == nil ? 19 : 22
+            var font = PosterType.byline(text, size)
+            let w = wide(text, font); if w > most { font = font.withSize(size * max(0.6, most / w)) }
             let width = min(most, wide(text, font) + 2)
             out.who = plain([text], font, CGSize(width: width, height: room.label), across: false, scale: scale, device)
             out.whoWidth = Float(width)

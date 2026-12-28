@@ -12,7 +12,20 @@ final class Lift {
     private(set) var y: CGFloat = 0                          // how far
     private(set) var open = false                            // it stays up
     private(set) var bare = false                            // some of the queue shows
-    @ObservationIgnored var most: CGFloat = 400
+    @ObservationIgnored private(set) var most: CGFloat = 400
+    /// The window has another size. What is open stays all the way open.
+    func size(_ new: CGFloat) {
+        guard new != most else { return }
+        most = new
+        guard open else { return }
+        if link != nil { spring.target = Float(new) } else { y = new; moves() }
+    }
+    /// On two pages the queue lies to the right instead, and `y` is how far it has come in from there. The page beside it folds up as it does.
+    var aside = false { didSet { if aside != oldValue { y = 0; open = false; bare = false; link?.invalidate(); link = nil; Smooth.shared.hold(false, by: self) } } }
+    var part: CGFloat { aside ? min(1, max(0, y / max(1, most))) : 0 }
+    @ObservationIgnored var moves: () -> Void = {}           // the stage draws the fold and has to hear of every step
+    @ObservationIgnored private var link: CADisplayLink?
+    @ObservationIgnored private var spring = Spring()
     @ObservationIgnored var seen: () -> CGFloat = { 0 }      // how far it is up on screen at this moment, on its way somewhere or not
     @ObservationIgnored private var from: CGFloat = 0
     @ObservationIgnored private var over = false
@@ -23,13 +36,15 @@ final class Lift {
         from = min(most, max(0, seen()))
         over = false
         var still = Transaction(); still.disablesAnimations = true
+        link?.invalidate(); link = nil
         withTransaction(still) { bare = true; y = from }
         Haptics.shared.prepare()
         Smooth.shared.hold(true, by: self)
     }
     func moved(_ dy: CGFloat) {
         let to = from - dy
-        y = to > most ? most + (to - most) * 0.18 : max(0, to)
+        y = to > most ? most + (to - most) * (aside ? 0 : 0.18) : max(0, to)
+        if aside { moves() }
         let now = open ? y < most - Self.enough : y > Self.enough
         if now != over { over = now; Haptics.shared.play(now ? .give : .detent) }
     }
@@ -41,21 +56,47 @@ final class Lift {
         open = up
         if up { bare = true }
         let to = up ? most : 0, way = to - y, push = abs(way) > 1 ? min(14, max(0, -speed / way)) : 0
+        if aside { slide(to, Float(-speed)); return }
         withAnimation(.interpolatingSpring(mass: 1, stiffness: 520, damping: 44, initialVelocity: push)) { y = to } completion: { self.settled() }
+    }
+    private func slide(_ to: CGFloat, _ speed: Float) {
+        spring = Spring(value: Float(y), velocity: speed, target: Float(to), response: 0.3)
+        link?.invalidate()
+        let l = CADisplayLink(target: Turner { [weak self] dt in
+            guard let self else { return }
+            let more = spring.settle(dt, 0.3)
+            y = more ? min(most, max(0, CGFloat(spring.value))) : open ? most : 0          // to the point: what lies on the page waits for it
+            moves()
+            if !more { link?.invalidate(); link = nil; settled() }
+        }, selector: #selector(Turner.tick))
+        l.preferredFrameRateRange = Thrift.motion
+        l.add(to: .main, forMode: .common)
+        link = l
+    }
+    private final class Turner: NSObject {
+        let turn: (Float) -> Void
+        init(_ t: @escaping (Float) -> Void) { turn = t }
+        @objc func tick(_ l: CADisplayLink) { turn(Float(min(0.05, l.targetTimestamp - l.timestamp))) }
     }
     private func settled() {
         Smooth.shared.hold(false, by: self)
         if !open, y == 0 { bare = false }
     }
     /// The player goes down: its page lies flat again by the time it is gone. Called inside that animation.
-    func drop() { open = false; y = 0 }
+    func drop() { link?.invalidate(); link = nil; open = false; y = 0; Smooth.shared.hold(false, by: self) }
     func dropped() { if !open { bare = false } }
+}
+
+/// The queue beside the page: it comes in from the right.
+struct Beside: ViewModifier {
+    private let lift = Lift.shared
+    func body(content: Content) -> some View { content.offset(x: lift.aside ? max(0, lift.most - lift.y) : 0) }
 }
 
 /// Only this is looked at again while the page moves.
 struct Lifted: ViewModifier {
     private let lift = Lift.shared
-    func body(content: Content) -> some View { content.offset(y: -lift.y) }
+    func body(content: Content) -> some View { content.offset(y: lift.aside ? 0 : -lift.y) }
 }
 
 struct QueuePage: View {
@@ -217,6 +258,7 @@ final class QueuePull: NSObject {
         PageSwipe(mayGoBack: { Lift.shared.open }, back: { _ in Lift.shared.close() }).lay(on: list)
     }
     @objc private func panned(_ g: UIPanGestureRecognizer) {
+        guard !Lift.shared.aside else { return }                 // beside the page there is nothing to pull down
         guard let list = g.view as? UIScrollView else { return }
         let lift = Lift.shared, top = -list.adjustedContentInset.top, y = g.translation(in: list.window).y
         switch g.state {

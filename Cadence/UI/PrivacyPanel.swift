@@ -1,4 +1,4 @@
-// The privacy panel: what stays on the phone, and the one thing that can leave it. PRIVACY.md says the same.
+// The privacy panel: what stays on the device, and the one thing that can leave it. PRIVACY.md says the same.
 
 import SwiftUI
 
@@ -7,9 +7,9 @@ struct PrivacyNote: View {
     @Environment(\.openURL) private var open
 
     private static let parts = [
-        ("No tracking", "No account, no ads, no analytics. Whoever makes Cadence learns nothing about you."),
-        ("Your music stays", "Songs, playlists and settings are kept on this iPhone and in your own backups. The Music library is only read, never changed."),
-        ("ListenBrainz", "Only if you sign in. Then each song you hear goes to listenbrainz.org, under your name: artist, album, title, track number, length and time. Your token stays in this iPhone’s keychain. Sign out, and it is deleted and nothing more is sent. What was sent before, you can delete on ListenBrainz."),
+        ("eye.slash.fill", "No tracking", "No account, no ads, no analytics. Whoever makes Cadence learns nothing about you."),
+        ("music.note.house.fill", "Your music stays", "Songs, playlists and settings are kept on this device and in your own backups. The Music library is only read, never changed."),
+        ("dot.radiowaves.left.and.right", "ListenBrainz", "Only if you sign in. Then each song you hear goes to listenbrainz.org, under your name: artist, album, title, track number, length and time. Your token stays in this device’s keychain. Sign out, and it is deleted and nothing more is sent. What was sent before, you can delete on ListenBrainz."),
     ]
 
     var body: some View {
@@ -20,9 +20,12 @@ struct PrivacyNote: View {
                 .accessibilityElement().accessibilityLabel("Privacy").accessibilityAddTraits(.isHeader)
             ForEach(Array(Self.parts.enumerated()), id: \.offset) { i, part in
                 let ground = p.poster[[3, 4, 1][i]], type = p.over(ground).color
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(part.0.uppercased()).font(.tall(30))
-                    Text(part.1).font(.note(14.5, .medium)).fixedSize(horizontal: false, vertical: true)
+                HStack(alignment: .top, spacing: 14) {
+                    Image(systemName: part.0).font(.system(size: 32, weight: .black)).frame(width: 50, height: 38).accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(part.1.uppercased()).font(.tall(30))
+                        Text(part.2).font(.note(14.5, .medium)).fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 .foregroundStyle(type)
                 .padding(EdgeInsets(top: 12, leading: 16, bottom: 14, trailing: 16))

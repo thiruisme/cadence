@@ -104,6 +104,15 @@ final class ArtStore: Sendable {
         return img
     }
 
+    /// Covers made from a name are kept with the others.
+    func keptSleeve(_ id: String) -> UIImage? { thumbs["sleeve " + id] }
+    func sleeve(_ name: String, id: String, px: Int) async -> UIImage? {
+        if let hit = keptSleeve(id) { return hit }
+        guard let img = await Task.detached(priority: .userInitiated, operation: { Sleeve.full(name, px: px).map { UIImage(cgImage: $0) } }).value else { return nil }
+        thumbs["sleeve " + id] = img
+        return img
+    }
+
     func cgImage(_ t: Track?, px: Int, _ priority: TaskPriority = .userInitiated) async -> CGImage? {
         guard let t, t.hasArt, !isBlank(t) else { return nil }
         let cg = await loader.load(t, px: px, priority)
@@ -365,7 +374,7 @@ struct ArtView: View {
                 // On its way: a flat colour of its own. Drawing a made-up cover for these few frames cost more than all the rest of a row.
                 (ArtStore.shared.cachedPalette(track) ?? Palette.named(track.albumName)).poster[1].color
             } else {
-                SleeveView(name: Sleeve.name(track, name))
+                SleeveView(name: Sleeve.name(track, name), side: side)
             }
         }
         .frame(width: side, height: side)

@@ -1,5 +1,5 @@
 <h1 align="center">Cadence</h1>
-<p align="center">A music player for iPhone that draws every song as a poster.</p>
+<p align="center">A music player for iPhone and iPad that draws every song as a poster.</p>
 
 <p><img src="docs/film.webp" width="100%" alt="Songs playing in Cadence"></p>
 
@@ -24,18 +24,26 @@ Drag the waveform to seek. Tap anywhere else to go back to the list.
 | | ↑ | Next album |
 | | ↓ | Previous album |
 | Below the cover | ↑ | Queue |
+| Bar at the foot of a page | ← | Next song |
+| | → | Previous song |
 | Song in a list | → | Play next |
 | | ← | Play last |
 
+## iPhone Duo and iPad
+
+On an open iPhone Duo, and on an iPad held sideways, there are two pages side by side. The queue comes in from the right. The waveform in the bar at the foot can be dragged to seek.
+
+![Home page, albums, an album with two discs, and the player on an open iPhone Duo](docs/wide.webp)
+
 ## Search
 
-Pull down on the home page to search. Tamil and Japanese titles can be typed in Latin letters: `mazhai` finds மழை, `amaoto` finds 雨音.
+Tamil and Japanese titles can be typed in Latin letters: `mazhai` finds மழை, `amaoto` finds 雨音.
 
 ![Search results for mazhai and amaoto](docs/search.webp)
 
 ## Icons
 
-14 designs in 11 colours. Change the icon in the options.
+14 designs in 11 colours. Change the icon in Settings.
 
 <details>
 <summary>All 154 icons</summary>
@@ -52,7 +60,9 @@ Pull down on the home page to search. Tamil and Japanese titles can be typed in 
 - Gapless playback
 - Playlists, favourites and a queue
 - Sort by year, title, artist or length, with a scrubber on long lists
+- Albums with several discs show where each one begins
 - Sleep timer
+- Reduced motion
 - Siri and Shortcuts
 - [ListenBrainz](https://listenbrainz.org) scrobbling
 
@@ -62,7 +72,7 @@ Pull down on the home page to search. Tamil and Japanese titles can be typed in 
 
 MP3, AAC, ALAC, FLAC, WAV, AIFF and CAF.
 
-Add them from the options, or copy them into the Cadence folder with Finder or the Files app. Songs in the Music library also show up, except Apple Music downloads, which are DRM-protected.
+Add them from Settings, or copy them into the Cadence folder with Finder or the Files app. Songs in the Music library also show up, except Apple Music downloads, which are DRM-protected.
 
 </details>
 
@@ -71,7 +81,7 @@ Add them from the options, or copy them into the Cadence folder with Finder or t
 Needs Xcode 26 and iOS 26. No dependencies.
 
 1. Open `Cadence.xcodeproj` and run it in the Simulator.
-2. To run it on an iPhone, create `Signing/Mine.xcconfig` with your team ID. Git ignores this file.
+2. To run it on an iPhone or iPad, create `Signing/Mine.xcconfig` with your team ID. Git ignores this file.
 
    ```
    DEVELOPMENT_TEAM = XXXXXXXXXX

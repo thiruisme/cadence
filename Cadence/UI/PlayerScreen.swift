@@ -16,26 +16,57 @@ struct PlayerScreen: View {
     private let app = AppModel.shared
     @Environment(\.scenePhase) private var phase
 
+    private static func plans(_ s: CGSize, _ wide: Bool, _ half: CGFloat, _ bar: CGFloat, _ top: Float, _ clock: Float) -> [StagePlan] {
+        guard wide else { return [StagePlan(width: Float(s.width), top: top, bar: Float(bar))] }
+        return [StagePlan(wide: Float(s.width), height: Float(s.height), top: max(14, top), bar: Float(bar), trailing: clock),
+                StagePlan(width: Float(half), top: max(10, top), bar: Float(bar), strip: true)]
+    }
+
     var body: some View {
         GeometryReader { geo in
-            let foot = max(0, insets.bottom - 12), bar = geo.size.height - foot - PlayBar.height
-            let plan = StagePlan(width: Float(geo.size.width), top: Float(insets.top), bar: Float(bar)), lift = plan.lift(insets.top)
+            let wide = app.wide, foot = max(0, insets.bottom - 12), bar = geo.size.height - foot - PlayBar.height, top = Float(insets.top)
+            let half = (geo.size.width / 2).rounded()
+            let plans = Self.plans(geo.size, wide, half, bar, top, Float(insets.trailing))
+            let lift = wide ? geo.size.width - half : plans[0].lift(insets.top)
             ZStack(alignment: .bottom) {
-                QueuePage(high: lift + 1, foot: insets.bottom)
+                if !wide { QueuePage(high: lift + 1, foot: insets.bottom) }
                 ZStack(alignment: .bottom) {
                     // Drawn only while the app is in front. Behind the lock screen or the app switcher the
                     // system stops taking frames, and asking for the next one would hold the main thread.
-                    Stage(active: app.playerOpen && phase == .active, topInset: insets.top, barTop: bar, onTap: { app.leavePlayer() }, onHold: { Panels.shared.show(.playing) })
+                    Stage(active: app.playerOpen && phase == .active, plans: plans, barTop: bar, onTap: { app.leavePlayer() }, onHold: { Panels.shared.show(.playing) })
                         .accessibilityAction(.escape) { app.closePlayer() }
                         .accessibilityAction(named: "Queue") { Lift.shared.show() }
                         .accessibilityAction(named: "More") { Panels.shared.show(.playing) }
-                    PlayBar(foot: foot)
-                    Margins(plan: plan)
+                    Folding(whole: geo.size.width, folded: half) { PlayBar(foot: foot, third: wide) }
+                    if !wide { Margins(plan: plans[0]) } else { Margins(plan: plans[0]).modifier(Seen(when: false)); Margins(plan: plans[1]).modifier(Seen(when: true)) }
                 }
                 .modifier(Lifted())
+                if wide {
+                    QueuePage(high: geo.size.height, foot: insets.bottom).frame(width: geo.size.width - half).frame(maxWidth: .infinity, alignment: .trailing).modifier(Beside())
+                }
             }
-            .onChange(of: lift, initial: true) { Lift.shared.most = lift }
+            .onChange(of: lift, initial: true) { Lift.shared.size(lift) }
+            .onChange(of: plans[0], initial: true) { _, p in Flight.shared.stage = p.cover }
+            .onChange(of: wide, initial: true) { Lift.shared.aside = wide }
         }
+    }
+}
+
+/// The bar takes the width of the page: both, or the one that is left beside the queue.
+private struct Folding<Bar: View>: View {
+    let whole: CGFloat, folded: CGFloat
+    @ViewBuilder let bar: () -> Bar
+    private let lift = Lift.shared
+    var body: some View { bar().frame(width: whole + (folded - whole) * lift.part).frame(maxWidth: .infinity, alignment: .leading) }
+}
+
+/// What is laid over the poster belongs to one way it is laid out, and is gone while it folds.
+private struct Seen: ViewModifier {
+    let when: Bool
+    private let lift = Lift.shared
+    func body(content: Content) -> some View {
+        let on = lift.part == (when ? 1 : 0)
+        content.opacity(on ? 1 : 0).allowsHitTesting(on).accessibilityHidden(!on).animation(.easeOut(duration: on ? 0.16 : 0.05), value: on)
     }
 }
 
@@ -46,14 +77,16 @@ struct PlayerScreen: View {
 struct PlayBar: View {
     static let height: CGFloat = 122
     var foot: CGFloat = 0
+    var third = false                   // it runs on a shade of its own
     private let player = Player.shared
     private let app = AppModel.shared
 
     var body: some View {
         // It has no ground of its own: the page's flat colour runs on under it, down to the edge of the screen.
         let c = Look(app.palette, name: player.current?.albumName ?? "", number: player.current?.trackNo ?? 0)
+        let type = (third ? app.palette.over(c.third) : c.type).color
         ZStack(alignment: .top) {
-            WaveStrip(played: c.type.color, ahead: c.type.color.opacity(0.36), needle: c.type.color, tall: 56, top: 14, mirror: Self.height + foot - 70, overshoot: 14, signs: true, live: app.playerOpen)
+            WaveStrip(played: type, ahead: type.opacity(0.36), needle: type, tall: 56, top: 14, mirror: Self.height + foot - 70, overshoot: 14, signs: true, live: app.playerOpen)
                 .frame(height: Self.height + foot)
         }
         .frame(height: Self.height + foot, alignment: .top)
@@ -70,31 +103,34 @@ private struct Margins: View {
     private let player = Player.shared
     @State private var lifting = false
     @State private var passed = false
+    @GestureState private var held = false
 
     var body: some View {
         let c = Look(AppModel.shared.palette, name: player.current?.albumName ?? "", number: player.current?.trackNo ?? 0)
         GeometryReader { geo in
-            let gutter = (geo.size.width - CGFloat(plan.side)) / 2, middle = CGFloat(plan.middle), line = CGFloat(plan.label + StagePlan.labelHigh / 2)
-            Clock(left: false, look: c).rotationEffect(.degrees(-90)).position(x: gutter / 2, y: middle)
-            Clock(left: true, look: c).rotationEffect(.degrees(90)).position(x: geo.size.width - gutter / 2, y: middle)
+            let left = CGFloat(plan.centre - plan.side / 2), right = CGFloat(plan.centre + plan.side / 2), room = CGFloat(plan.right) - right, middle = CGFloat(plan.middle), line = CGFloat(plan.line), wide = plan.lead == 0
+            Clock(left: false, look: c).rotationEffect(.degrees(-90)).position(x: left / 2, y: middle)
+            Clock(left: true, look: c).rotationEffect(.degrees(90)).position(x: right + room / 2, y: middle)
             sign("shuffle", on: player.shuffle, c) { player.setShuffle(!player.shuffle) }
                 .accessibilityLabel("Shuffle").accessibilityValue(player.shuffle ? "On" : "Off")
-                .position(x: 28, y: line)
+                .position(x: wide ? CGFloat(plan.signs) - 48 : 28, y: line)
             sign(player.repeatMode == 2 ? "repeat.1" : "repeat", on: player.repeatMode != 0, c) { player.cycleRepeat() }
                 .accessibilityLabel("Repeat").accessibilityValue(["Off", "All", "One"][player.repeatMode])
-                .position(x: geo.size.width - 28, y: line)
+                .position(x: CGFloat(plan.signs), y: line)
             let _ = Library.shared.lists
             if let t = player.current {
                 let on = Playlists.shared.isFavourite(t)
                 sign("heart.fill", on: on, c) { Playlists.shared.favourite(t, !on) }
                     .accessibilityLabel("Favourite").accessibilityValue(on ? "On" : "Off")
-                    .symbolEffect(.bounce.up, options: .speed(2), value: on)
-                    .position(x: geo.size.width - CGFloat(StagePlan.margin) - (t.trackNo > 0 ? CGFloat(StagePlan.foot) + 8 : 0) - 14, y: CGFloat(plan.album))
+                    .symbolEffect(.bounce.up, options: .speed(2), value: on && !Motion.shared.still)
+                    .position(x: CGFloat(plan.print.x + plan.print.z) - (t.trackNo > 0 ? CGFloat(StagePlan.foot) + 8 : 0) - 14, y: CGFloat(plan.album))
             }
         }
         // They belong to the page that is still. While one is moving they are gone.
         .opacity(AppModel.shared.turning ? 0 : 1)
         .animation(.easeOut(duration: AppModel.shared.turning ? 0.07 : 0.16), value: AppModel.shared.turning)
+        // A finger the system takes away (a call, Control Center) is not said to have ended: the page comes to rest all the same.
+        .onChange(of: held) { _, on in if !on { if lifting { Lift.shared.ended(0) }; lifting = false; passed = false } }
     }
 
     private func sign(_ symbol: String, on: Bool, _ c: Look, _ act: @escaping () -> Void) -> some View {
@@ -107,13 +143,15 @@ private struct Margins: View {
         .buttonStyle(Pressed(shrink: true))
         // A swipe that happens to begin on a sign does what it does beside it.
         .highPriorityGesture(DragGesture(minimumDistance: 12, coordinateSpace: .global)
+            .updating($held) { _, on, _ in on = true }
             .onChanged { g in
-                let app = AppModel.shared, lift = Lift.shared, dy = g.translation.height
+                // Upwards; on two pages, from the right.
+                let app = AppModel.shared, lift = Lift.shared, dy = lift.aside ? g.translation.width : g.translation.height, across = lift.aside ? g.translation.height : g.translation.width
                 if lifting { lift.moved(dy); return }
                 guard app.playerOpen, !passed else { return }
-                if abs(dy) > abs(g.translation.width), dy < 0 || lift.open { lifting = true; lift.began(); lift.moved(dy) } else { passed = true; app.leavePlayer() }
+                if abs(dy) > abs(across), dy < 0 || lift.open { lifting = true; lift.began(); lift.moved(dy) } else { passed = true; app.leavePlayer() }
             }
-            .onEnded { g in if lifting { Lift.shared.ended(g.velocity.height) }; lifting = false; passed = false })
+            .onEnded { g in if lifting { Lift.shared.ended(Lift.shared.aside ? g.velocity.width : g.velocity.height) }; lifting = false; passed = false })
     }
 
     /// It follows the hand while the song is wound.

@@ -21,7 +21,7 @@ struct PageDraw {
     var pattern = 0
     var at: Float = 0, flash: Float = 0
     var steps = [UInt8](repeating: 0, count: 64 * 16)
-    var ground = SIMD4<Float>.zero, first = SIMD4<Float>.zero, second = SIMD4<Float>.zero, block = SIMD4<Float>.zero
+    var ground = SIMD4<Float>.zero, first = SIMD4<Float>.zero, second = SIMD4<Float>.zero, block = SIMD4<Float>.zero, third = SIMD4<Float>.zero
     var shapes: [ShapeDraw] = []
     var type: [TypeDraw] = []
 }
@@ -39,6 +39,8 @@ struct CardDraw {
 struct StageDraw {
     var size = SIMD2<Float>(1, 1)
     var split: Float = 0                        // where the pattern ends and the block begins
+    var right: Float = 1, strip: Float = 1e5    // where it ends to the right; and where the third part begins, along the foot
+    var page: Float = 1                         // how wide a page is
     var middle = SIMD2<Float>(0, 0)
     var awake: Float = 1
     var bands = [Float](repeating: 0, count: 16)
@@ -116,10 +118,10 @@ final class StageRenderer {
         for strip in s.strips {
             for (n, off) in strip.pages {
                 let p = s.pages[n]
-                guard window(cut(strip.window, SIMD4(off.x, off.y, s.size.x, s.size.y))) else { continue }
+                guard window(cut(strip.window, SIMD4(off.x, off.y, s.page, s.size.y))) else { continue }
                 var u: [SIMD4<Float>] = [SIMD4(s.size.x, s.size.y, s.split, px), SIMD4(off.x, off.y, s.middle.x, s.middle.y), SIMD4(Float(p.pattern), p.at, p.flash, s.awake)]
                 for i in 0..<4 { u.append(SIMD4(s.bands[i * 4], s.bands[i * 4 + 1], s.bands[i * 4 + 2], s.bands[i * 4 + 3])) }
-                u += [p.ground, p.first, p.second, p.block, s.hidden]
+                u += [p.ground, p.first, p.second, p.block, s.hidden, SIMD4(s.right, s.strip, 0, 0), p.third]
                 enc.setRenderPipelineState(page)
                 enc.setVertexBytes(u, length: u.count * 16, index: 0); enc.setFragmentBytes(u, length: u.count * 16, index: 0)
                 enc.setFragmentBytes(p.steps, length: p.steps.count, index: 1)

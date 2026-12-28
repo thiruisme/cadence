@@ -16,6 +16,14 @@ enum Sleeve {
         return UIGraphicsImageRenderer(size: CGSize(width: px, height: px), format: f).image { draw(name, design: design, in: $0.cgContext, side: px) }.cgImage
     }
 
+    /// The same with all the colours the screen has, for the pages.
+    static func full(_ name: String, px: Int) -> CGImage? {
+        guard let c = CGContext(data: nil, width: px, height: px, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.displayP3)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+        c.translateBy(x: 0, y: CGFloat(px)); c.scaleBy(x: 1, y: -1)
+        draw(name, in: c, side: CGFloat(px))
+        return c.makeImage()
+    }
+
     /// Into a square with its origin at the top left. Everything is measured in a square of 100.
     static func draw(_ name: String, design: Int? = nil, in c: CGContext, side: CGFloat) {
         let h = nameHash(name), kind = design ?? mixHash(h, 5) % designs, p = Palette.named(name).poster
@@ -106,9 +114,23 @@ enum Sleeve {
     }
 }
 
+/// It is drawn once, beside the page's own work, and kept with the covers: drawn anew for every row, a long wall without covers did not run smoothly.
 struct SleeveView: View {
-    let name: String
+    let name: String, side: CGFloat
+    @State private var held = Held()
+    @State private var came = 0
+    @Environment(\.displayScale) private var scale
+    private final class Held { var image: UIImage?, id = "" }
+
     var body: some View {
-        Canvas { g, size in g.withCGContext { Sleeve.draw(name, in: $0, side: size.width) } }
+        let px = ArtStore.bucket(side * scale), id = "\(name)#\(px)", _ = came
+        if held.id != id, let kept = ArtStore.shared.keptSleeve(id) { let _ = (held.image = kept, held.id = id) }
+        ZStack {
+            if held.id == id, let image = held.image { Image(uiImage: image).resizable() } else { Palette.named(name).poster[1].color }
+        }
+        .task(id: id) {
+            guard held.id != id, let img = await ArtStore.shared.sleeve(name, id: id, px: px), !Task.isCancelled else { return }
+            held.image = img; held.id = id; came += 1
+        }
     }
 }

@@ -42,15 +42,26 @@ struct NodeListView: View {
     var body: some View {
         let _ = library.generation, _ = keys.isEmpty || keys[0] == "playlists" ? library.lists : 0
         if keys == [SearchPage.key] { SearchPage() }
+        else if keys == [SettingsPage.key] { SettingsPage() }
         else if let node = library.node(keyPath: keys) {
-            if node.kind == .root { LibraryHome(node: node) }
-            else {
+            let wide = AppModel.shared.wide
+            if node.kind == .root { if wide, !node.children.isEmpty, library.trackCount > 0 { WideHome(node: node) } else { LibraryHome(node: node) } }
+            else if wide {
+                let setting = settings.get(node.viewKey), content = ContentCache.shared.content(node, setting)
+                if node.kind == .album || node.kind == .playlist || (node.kind == .folder && node.holdsSongs) { WideAlbum(node: node, setting: setting, content: content) }
+                else { WideBrowse(node: node, setting: setting, content: content) }
+            } else {
                 let setting = settings.get(node.viewKey)
                 NodePage(node: node, setting: setting, content: ContentCache.shared.content(node, setting))
             }
         } else {
             let c = AppModel.shared.chrome
-            VStack { Blank(title: "Not found", inks: c, on: c.poster[0]).padding(.top, 60); Spacer() }
+            VStack(alignment: .leading, spacing: 0) {
+                Button { AppModel.shared.back() } label: { Key(symbol: "chevron.left", inks: c, side: 38, ground: c.poster[0]).frame(width: 56, height: 56).contentShape(.rect) }
+                    .buttonStyle(Pressed(shrink: true)).accessibilityLabel("Back")
+                Blank(title: "Not found", inks: c, on: c.poster[0])
+                Spacer()
+            }
                 .background(c.base)
                 .navigationBarBackButtonHidden()
                 .background { SwipeBack() }
@@ -60,49 +71,34 @@ struct NodeListView: View {
 
 // ---------- The top of the library ----------
 
-/// Five posters, one for each way into the music, in the colours of the album that is playing.
-/// Above them, out of sight until the page is pulled down, are the search bar and the options.
+/// Five posters, one for each way into the music, in the colours of the album that is playing, and over them the search bar
+/// and the settings. All of it is in view at once: the posters share what room there is.
 private struct LibraryHome: View {
     let node: Node
     private let library = Library.shared
     private let app = AppModel.shared
     private let player = Player.shared
-    @State private var at = ScrollPosition()
-    @State private var down = false
     private let arriving = Import.shared
-    /// How far the page comes down. The bar then lies where the clock's row of the first poster has moved to, so it takes no more room than this.
-    private static let pull: CGFloat = 64
+    private static let bar: CGFloat = 56
 
     var body: some View {
         let c = app.chrome
         GeometryReader { geo in
-            // All alike, and the first goes on up to the edge of the screen, under the clock.
-            let top = geo.safeAreaInsets.top, room = geo.size.height - (player.hasCurrent ? MiniPlayer.height : 0)
-            ScrollView {
-                VStack(spacing: 0) {
-                    if bare { empty(c).padding(.top, top + Self.pull) }
-                    else {
-                        c.poster[0].color.frame(height: Self.pull)
-                        ForEach(Array(node.children.enumerated()), id: \.element.id) { i, n in
-                            NavigationLink(value: NodePath(keys: n.keyPath)) {
-                                HomeBlock(node: n, place: i, inks: c, above: i == 0 ? top : 0).frame(height: max(104, room / CGFloat(max(1, node.children.count))) + (i == 0 ? top : 0))
-                            }
-                            .buttonStyle(Pressed())
+            VStack(spacing: 0) {
+                bar(on: bare ? c.poster[4] : c.poster[0])
+                if bare { ScrollView { empty(c).padding(.top, 8) }.scrollIndicators(.hidden) }
+                else {
+                    let room = geo.size.height - Self.bar - (player.hasCurrent ? MiniPlayer.height : 0)
+                    ForEach(Array(node.children.enumerated()), id: \.element.id) { i, n in
+                        NavigationLink(value: NodePath(keys: n.keyPath)) {
+                            HomeBlock(node: n, place: i, inks: c).frame(height: max(60, room / CGFloat(max(1, node.children.count))))
                         }
+                        .buttonStyle(Pressed())
                     }
+                    Spacer(minLength: 0)
                 }
-                .overlay(alignment: .top) { bar(on: bare ? c.poster[4] : c.poster[0], hides: !bare).padding(.top, top).allowsHitTesting(bare || down) }
             }
-            .scrollPosition($at)
-            .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y < Self.pull / 2 } action: { _, now in down = now }
-            .scrollTargetBehavior(Drawer(high: bare ? 0 : Self.pull))
-            .scrollIndicators(.hidden)
-            .contentMargins(.bottom, player.hasCurrent ? MiniPlayer.height : 0, for: .automatic)
-            .ignoresSafeArea(.container, edges: .top)
-            .background(alignment: .top) { (bare ? c.ink : c.poster[0].color).frame(height: geo.size.height / 2).ignoresSafeArea() }          // pulled down further still, the first poster goes on
-            .onAppear { shut() }
-            .onChange(of: bare) { shut() }
-            .onChange(of: library.loaded) { shut() }
+            .background(alignment: .top) { (bare ? c.ink : c.poster[0].color).frame(height: geo.size.height / 2).ignoresSafeArea() }          // the clock stands on the first poster's colour
         }
         .background(c.ink)
         .onAppear { if app.path.isEmpty { app.paleTop = pale; app.pastHead = false } }
@@ -122,7 +118,7 @@ private struct LibraryHome: View {
                     arriving.picking = true
                 }
                 if !library.useMediaLibrary {
-                    Slab(title: "Use iPhone Music", symbol: "music.note", ground: c.poster[0], type: c.over(c.poster[0])) {
+                    Slab(title: "Use Music library", symbol: "music.note", ground: c.poster[0], type: c.over(c.poster[0])) {
                         library.useMediaLibrary = true
                         Task { await app.askForMusicLibraryOnce() }
                     }
@@ -131,10 +127,8 @@ private struct LibraryHome: View {
         }
     }
 
-    private func shut() { at.scrollTo(y: bare ? 0 : Self.pull) }
-
-    /// Laid out as the posters are: the field takes the letters' part, up to the line where the pattern begins, and the options stand over the pattern.
-    private func bar(on ground: RGB, hides: Bool) -> some View {
+    /// Laid out as the posters are: the field takes the letters' part, up to the line where the pattern begins, and the settings stand over the pattern.
+    private func bar(on ground: RGB) -> some View {
         let field = app.chrome.over(ground), type = app.chrome.over(field)
         return HStack(spacing: 0) {
             Button { app.search() } label: {
@@ -143,28 +137,13 @@ private struct LibraryHome: View {
                     Text("SEARCH").font(.tall(32))
                     Spacer(minLength: 0)
                 }
-                .padding(.leading, 16).frame(height: Self.pull - 8)
-                .foregroundStyle(type.color).background(field.color).contentShape(.rect)
+                .padding(.leading, 16).frame(height: Self.bar)
+                .foregroundStyle(type.color).background(field.color, ignoresSafeAreaEdges: []).contentShape(.rect)          // not up behind the clock
             }
             .buttonStyle(Pressed()).accessibilityLabel("Search")
-            Button { Panels.shared.show(.options) } label: { Key(symbol: "ellipsis", inks: app.chrome, side: 40, ground: ground).frame(width: HomeBlock.pattern, height: Self.pull - 8).contentShape(.rect) }
-                .buttonStyle(Pressed(shrink: true)).accessibilityLabel("Library options")
+            Button { app.settings() } label: { Key(symbol: "gearshape.fill", inks: app.chrome, side: 46, ground: ground).frame(width: HomeBlock.pattern, height: Self.bar).contentShape(.rect) }
+                .buttonStyle(Pressed(shrink: true)).accessibilityLabel("Settings")
         }
-        // At rest it lies behind the clock, and is not to be seen there. It is all there when the page is down.
-        .visualEffect { [pull = Self.pull] view, geo in
-            let out = geo.bounds(of: .scrollView).map { -$0.minY } ?? 0          // where its top is on the screen
-            return view.opacity(hides ? max(0, min(1, (out - 20) / (pull - 28))) : 1)
-        }
-    }
-}
-
-/// The page rests either with the bar in view or without it, never in between.
-private struct Drawer: ScrollTargetBehavior {
-    let high: CGFloat
-    func updateTarget(_ target: inout ScrollTarget, context: TargetContext) {
-        let to = target.rect.minY, open = context.originalTarget.rect.minY < high * 0.5
-        guard to < high else { return }
-        target.rect.origin.y = to > high * (open ? 0.3 : 0.7) ? high : 0          // a third of the way is meant, whichever way it goes
     }
 }
 
@@ -172,7 +151,6 @@ private struct HomeBlock: View {
     let node: Node
     let place: Int
     let inks: Palette
-    var above: CGFloat = 0              // the room the clock takes, on the first
     static let pattern: CGFloat = 74
 
     var body: some View {
@@ -180,18 +158,12 @@ private struct HomeBlock: View {
         let type = inks.over(ground)
         HStack(spacing: 0) {
             PosterText(text: node.title, most: 1, lean: 0.5).fill(type.color)
-                .padding(EdgeInsets(top: above + (above > 0 ? 6 : 14), leading: 16, bottom: 14, trailing: 30))
+                .padding(EdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 30))
             let look = Look(inks, name: node.key + "\(place)", number: place)
-            PatternView(look: look).frame(width: Self.pattern)
-                // Towards the top edge the pattern sinks into the poster, so that the clock's row, and the search bar that comes into it, stand on one colour.
-                .overlay(alignment: .top) {
-                    if above > 0 {
-                        LinearGradient(stops: [.init(color: ground.color, location: 0.62), .init(color: ground.color.opacity(0), location: 1)], startPoint: .top, endPoint: .bottom).frame(height: above + 34)
-                    }
-                }
+            PatternView(look: look).padding(.trailing, place > 0 ? -AppModel.shared.clear.trailing : 0).frame(width: Self.pattern)          // out to the edge, but for the one the clock stands on
                 .overlay(alignment: .bottomTrailing) { if Marking.on { Key(symbol: "arrow.right", inks: inks, side: 40, ground: look.ground) } }
                 // Lying across the edge between the letters and the pattern.
-                .overlay(alignment: .topLeading) { Tally(count: node.children.count, inks: inks, on: ground, seed: place, side: 80).offset(x: -26, y: above > 0 ? above + 44 : 14) }
+                .overlay(alignment: .topLeading) { Tally(count: node.children.count, inks: inks, on: ground, seed: place, side: 80).offset(x: -26, y: 12) }
         }
         .background(ground.color)
         .contentShape(.rect)
@@ -235,7 +207,8 @@ private struct NodePage: View {
         let lead = grid ? gap : content.dividers ? 34 : 0, trail = grid ? gap : 0
         // In a list the rows run on to the edge of the screen under the strip, and only what is in them keeps clear of it.
         let edge = grid || content.marks.isEmpty ? 0 : gap
-        reach.spot = spot(c, lead, trail, grid ? gap : 0)
+        let discs = !grid && DiscStyle.shared.marks(content.discs), band = DiscStyle.shared.band
+        reach.spot = spot(c, discs && !band ? Spine.wide : lead, trail, grid ? gap : 0, discs && band ? DiscBand.high : 0)
         reach.key = { [content] n in n > 0 ? content.row(n - 1)?.items.first?.key : nil }
         return ScrollViewReader { proxy in
             List {
@@ -250,7 +223,14 @@ private struct NodePage: View {
                 ForEach(content.sections) { section in
                     ForEach(section.rows) { row in
                         // The stack makes it one view. Without it the list cannot tell how many a row is, and builds every row there is to count them.
-                        VStack(spacing: 0) { RowView(row: row, mode: setting.mode, numbered: content.numbered, activate: activate, inks: c, edge: edge) }
+                        VStack(spacing: 0) {
+                            let disc = discs ? content.disc(of: row.id) : nil
+                            if let disc, band, disc.first == row.id { DiscBand(disc: disc, name: node.title, inks: c) }
+                            HStack(spacing: 0) {
+                                if let disc, !band { DiscSpine(disc: disc, at: row.id - disc.first, alone: content.discs.count == 1, name: node.title, inks: c, row: setting.mode == .compact ? 60 : 72) }
+                                RowView(row: row, mode: setting.mode, numbered: content.numbered, activate: activate, inks: c, edge: edge)
+                            }
+                        }
                             .padding(.trailing, trail)
                             .padding(.leading, lead)
                             .overlay(alignment: .topLeading) { if content.dividers, row.id == section.rows.first?.id { year(section, c, lead) } }
@@ -268,9 +248,12 @@ private struct NodePage: View {
             .scrollEdgeEffectHidden(true, for: .top)
             // The room the mini player keeps in RootView does not reach the pages inside the navigation stack: without this the last row stays under it.
             .contentMargins(.bottom, player.hasCurrent ? MiniPlayer.clear : 0, for: .automatic)
-            .background { VStack(spacing: 0) { head.color.frame(height: 200); c.ink }.ignoresSafeArea() }       // pulled down, the page goes on in the colour of its head
+            // An iPhone Duo has the clock and the buttons in a column on the right, and beside a second app perhaps on the left: it is all in the colour of the head.
+            .background { HStack(spacing: 0) { head.color.frame(width: safe.leading); VStack(spacing: 0) { head.color.frame(height: 200); c.ink }; head.color.frame(width: safe.trailing) }.ignoresSafeArea() }       // pulled down, the page goes on in the colour of its head
             .environment(\.defaultMinListRowHeight, 10)
             .ignoresSafeArea(.container, edges: .top)
+            .onChange(of: discs && !band ? StickyWords.Plan(runs: content.discs, name: node.title, inks: c, row: setting.mode == .compact ? 60 : 72, stick: safe.top) : nil, initial: true) { _, plan in reach.words.set(plan) }
+            .background { if discs, !band { BeatKeeper() } }
             .onScrollPhaseChange { _, now in Smooth.shared.hold(now != .idle, by: reach) }
             .onDisappear { Smooth.shared.hold(false, by: reach) }
             .onScrollGeometryChange(for: Int.self) { g in g.contentOffset.y > (isAlbum ? 470 : 210) ? 2 : (g.contentOffset.y > 64 ? 1 : 0) } action: { _, now in
@@ -382,13 +365,14 @@ private struct NodePage: View {
     }
 
     /// What a hand finds in a row of the list.
-    private func spot(_ c: Palette, _ lead: CGFloat, _ trail: CGFloat, _ gap: CGFloat) -> (Int, CGFloat, CGFloat) -> ListReach.Spot? {
+    private func spot(_ c: Palette, _ lead: CGFloat, _ trail: CGFloat, _ gap: CGFloat, _ band: CGFloat) -> (Int, CGFloat, CGFloat) -> ListReach.Spot? {
         { [content, node, setting] n, x, width in
             guard n > 0, let row = content.row(n - 1) else { return nil }                 // row 0 is the head
             let n = CGFloat(setting.mode.columns), wide = (width - lead - trail - gap * (n - 1)) / n, i = Int(floor((x - lead) / (wide + gap)))
             guard row.items.indices.contains(i) else { return nil }
             let item = row.items[i], from = lead + CGFloat(i) * (wide + gap)
-            return ListReach.Spot(from: from, to: from + wide, inks: c, queue: item.track.map { t in { Player.shared.enqueue([t], $0) } }, hold: { Panels.shared.show(.item(item, in: node)) })
+            let above = band > 0 && content.disc(of: row.id)?.first == row.id ? band : 0
+            return ListReach.Spot(from: from, to: from + wide, above: above, inks: c, queue: item.track.map { t in { Player.shared.enqueue([t], $0) } }, hold: { Panels.shared.show(.item(item, in: node)) })
         }
     }
 
@@ -437,7 +421,7 @@ private final class PageTop {
 
 private struct BarKey: View {
     let top: PageTop, symbol: String, inks: Palette, ground: RGB
-    var body: some View { Key(symbol: symbol, inks: inks, side: 38, ground: top.past ? inks.poster[4] : ground).contentShape(.rect) }
+    var body: some View { Key(symbol: symbol, inks: inks, side: 38, ground: top.past && AppModel.shared.clear.trailing == 0 ? inks.poster[4] : ground).contentShape(.rect) }
 }
 
 private struct TopFade: View {
@@ -523,7 +507,7 @@ private struct AlbumHeader: View {
 
 // ---------- Rows ----------
 
-private struct RowView: View {
+struct RowView: View {
     let row: ListRow
     let mode: ViewMode
     let numbered: Bool

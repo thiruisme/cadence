@@ -1,7 +1,6 @@
 // Panels — what the app offers and asks, laid over the page: flat slabs from edge to edge in the inks of whatever it is about,
 // with its cover and its name on top. One at a time. A tap beside it, a swipe down or a small one to either side puts it away.
 
-import MediaPlayer
 import SwiftUI
 
 @MainActor @Observable
@@ -13,7 +12,6 @@ final class Panels {
         case playing                        // the song in the player
         case queued(Int)                    // a song of the queue, by its place there
         case page(Node)                     // how a page shows its things
-        case options                        // the library's
         case add([Track], to: Node?)        // songs into a playlist, and what they are together
         case name(String?, [Track])         // of a playlist: one there is, or (nil) a new one with these songs
         case delete(String)                 // a playlist
@@ -43,16 +41,23 @@ struct PanelHost: View {
     private let panels = Panels.shared
     private let app = AppModel.shared
     @State private var pull: CGFloat = 0
+    @State private var tall: CGFloat = 0                     // how high the open one would like to be
 
     var body: some View {
         GeometryReader { geo in
+            let room = geo.size.height + geo.safeAreaInsets.top + geo.safeAreaInsets.bottom, small = tall > room && room > 0 ? room / tall : 1          // a low window on an iPad: all of it is there, only smaller
             ZStack(alignment: .bottom) {
                 if let p = panels.open {
                     app.chrome.ink.opacity(0.72).contentShape(.rect)
                         .onTapGesture { panels.close() }
                         .accessibilityHidden(true)
                         .transition(.opacity)
+                    // On two pages a panel is a card of the phone's width, at the foot of the right one.
                     PanelView(about: p.about, above: geo.safeAreaInsets.top, foot: geo.safeAreaInsets.bottom, high: geo.size.height)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { tall = $0 }
+                        .scaleEffect(small, anchor: app.wide ? .bottomTrailing : .bottom)
+                        .frame(maxWidth: app.wide || geo.size.width > 560 ? 460 : .infinity).frame(maxWidth: .infinity, alignment: app.wide ? .trailing : .center).padding(.trailing, app.wide ? WideRoom.side : 0)
                         .offset(y: pull)
                         .highPriorityGesture(DragGesture(minimumDistance: 12, coordinateSpace: .global).onChanged(pulled).onEnded(let_go))
                         .accessibilityAddTraits(.isModal)
@@ -62,7 +67,7 @@ struct PanelHost: View {
                 }
             }
             // Its size is given and not left to what comes of ignoring the safe area: with the keyboard up that is too little by the height of the clock.
-            .frame(width: geo.size.width, height: geo.size.height + geo.safeAreaInsets.top + geo.safeAreaInsets.bottom, alignment: .bottom)
+            .frame(width: geo.size.width + geo.safeAreaInsets.leading + geo.safeAreaInsets.trailing, height: geo.size.height + geo.safeAreaInsets.top + geo.safeAreaInsets.bottom, alignment: .bottom)
             .allowsHitTesting(panels.open != nil)   // one on its way out is in nobody's way
             .ignoresSafeArea()                      // a panel goes down to the edge of the glass, and is told how much of that is not for use
         }
@@ -102,13 +107,12 @@ private struct PanelView: View {
         case .playing: if let t = player.current { song(t, [[add([t], nil), favourite(t)], [sleep], places(t)]) }
         case .queued(let i): if let t = player.queued(i) { song(t, queueOffers(i, t)) }
         case .page(let n): PageChoices(node: n, foot: foot)
-        case .options: Options(foot: foot)
         case .sleep: SleepChoice(foot: foot)
         case .icon: IconChoice(foot: foot)
         case .listens: ListenBrainzChoice(foot: foot, high: high)
         case .privacy: PrivacyNote(foot: foot)
         case .add(let tracks, let n): PlaylistChoice(tracks: tracks, node: n, foot: foot, high: high)
-        case .name(let id, let tracks): Naming(id: id, tracks: tracks, above: above, foot: foot)
+        case .name(let id, let tracks): Naming(id: id, tracks: tracks, above: app.wide ? 0 : above, foot: foot, high: high)
         case .delete(let id):
             if let n = library.node(keyPath: ["playlists", id]) {
                 Inked(track: n.cover, name: n.title) { sheet($0, n, note: n.children.isEmpty ? nil : "Songs are kept", rows: [[
@@ -278,6 +282,7 @@ private struct PageChoices: View {
                     Slab(title: "Delete", symbol: "trash.fill", ground: p.poster[4], type: p.over(p.poster[4])) { panels.show(.delete(node.key)) }
                 }
             }
+            if !AppModel.shared.wide {                           // two pages have a size of their own
             HStack(spacing: 0) {
                 ForEach(ViewMode.allCases, id: \.self) { m in
                     let on = m == setting.mode, ground = p.poster[on ? 3 : 1]
@@ -288,6 +293,7 @@ private struct PageChoices: View {
                         .buttonStyle(Pressed())
                         .accessibilityLabel(m.label).accessibilityAddTraits(on ? .isSelected : [])
                 }
+            }
             }
             let rows = two ? stride(from: 0, to: orders.count, by: 2).map { Array(orders[$0..<min($0 + 2, orders.count)]) } : [orders]
             ForEach(rows.indices, id: \.self) { r in
@@ -322,77 +328,6 @@ private struct Sizes: Shape {
             case .grid3: grid(3)
             case .grid2: grid(2)
             }
-        }
-    }
-}
-
-// ---------- The library's options ----------
-
-private struct Options: View {
-    let foot: CGFloat
-    private let library = Library.shared
-    private let scrobbler = Scrobbler.shared
-    private let app = AppModel.shared
-    @State private var music = Library.shared.useMediaLibrary
-
-    var body: some View {
-        let p = app.chrome
-        VStack(spacing: 0) {
-            Button { library.rescan(); Haptics.shared.play(.tick) } label: {
-                HStack(spacing: 11) {
-                    Image(systemName: "arrow.clockwise").font(.system(size: 17, weight: .black)).frame(width: 22)
-                    Text(library.scanning ? "LOOKING FOR MUSIC" : "LOOK FOR NEW MUSIC").font(.tall(30)).lineLimit(1).minimumScaleFactor(0.6).contentTransition(.interpolate)
-                    Spacer(minLength: 0)
-                    Tally(count: library.trackCount, inks: p, on: p.poster[0], seed: 2, side: 62)
-                }
-                .padding(.leading, 16).padding(.trailing, 12).frame(height: 88)
-                .foregroundStyle(p.over(p.poster[0]).color).background(p.poster[0].color).contentShape(.rect)
-            }
-            .buttonStyle(Pressed())
-            .accessibilityLabel("Look for new music").accessibilityValue(library.scanning ? "Looking" : plural(library.trackCount, "song"))
-            Switch(title: "iPhone Music", symbol: "music.note", on: music && MPMediaLibrary.authorizationStatus() != .denied, inks: p, ground: p.poster[4]) {
-                if !music || MPMediaLibrary.authorizationStatus() != .denied { music.toggle(); library.useMediaLibrary = music }
-                guard music else { return }
-                if MPMediaLibrary.authorizationStatus() == .denied, let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }          // only iOS can let it in again
-                else { Task { await app.askForMusicLibraryOnce() } }
-            }
-            Switch(title: "ListenBrainz", symbol: "dot.radiowaves.left.and.right", on: ListenBrainz.shared.isIn, inks: p, ground: p.poster[1], waiting: scrobbler.isOn ? scrobbler.pending : 0, off: "SIGN IN") { Panels.shared.show(.listens) }
-            Switch(title: "Marked controls", symbol: "hand.tap.fill", on: app.marked, inks: p, ground: p.poster[4]) { app.marked.toggle() }
-            HStack(spacing: 0) {
-                Slab(title: SleepTimer.shared.isOn ? "Sleep on" : "Sleep timer", symbol: "moon.fill", ground: p.poster[3], type: p.over(p.poster[3])) { Panels.shared.show(.sleep) }
-                Slab(title: "App icon", symbol: "app.fill", ground: p.poster[0], type: p.over(p.poster[0])) { Panels.shared.show(.icon) }
-            }
-            HStack(spacing: 0) {
-                Slab(title: "Add files", symbol: "folder.fill", ground: p.poster[1], type: p.over(p.poster[1]), foot: foot) { Panels.shared.close(); Import.shared.picking = true }
-                Slab(title: "Privacy", symbol: "hand.raised.fill", ground: p.poster[4], type: p.over(p.poster[4]), foot: foot) { Panels.shared.show(.privacy) }
-            }
-        }
-    }
-
-    /// On is a lit block with the word in it, off is only the word.
-    private struct Switch: View {
-        let title: String, symbol: String, on: Bool
-        let inks: Palette, ground: RGB
-        var waiting = 0, foot: CGFloat = 0, off = "OFF"
-        let act: () -> Void
-        var body: some View {
-            let type = inks.over(ground), lit = inks.poster[ground == inks.poster[3] ? 4 : 3]
-            Button { act(); Haptics.shared.play(.tick) } label: {
-                HStack(spacing: 11) {
-                    Image(systemName: symbol).font(.system(size: 17, weight: .black)).frame(width: 22)
-                    Text(title.uppercased()).font(.tall(30)).lineLimit(1).minimumScaleFactor(0.6)
-                    if waiting > 0 { Tally(count: waiting, inks: inks, on: ground, seed: 1, side: 44) }
-                    Spacer(minLength: 0)
-                    Text(on ? "ON" : off).font(.tall(30)).fixedSize().padding(.horizontal, 12).frame(minWidth: 92).frame(maxHeight: .infinity)
-                        .foregroundStyle(on ? inks.over(lit).color : type.color.opacity(off == "OFF" ? 0.5 : 1)).background(on ? lit.color : .clear)
-                }
-                .padding(.leading, 16).frame(height: 66)
-                .foregroundStyle(type.color)
-                .padding(.bottom, foot)
-                .background(ground.color).contentShape(.rect)
-            }
-            .buttonStyle(Pressed())
-            .accessibilityLabel(title).accessibilityValue((on ? "On" : off.capitalized) + (waiting > 0 ? ", \(waiting) waiting" : "")).accessibilityAddTraits(.isToggle)
         }
     }
 }
@@ -462,7 +397,7 @@ private struct PlaylistChoice: View {
 private struct Naming: View {
     let id: String?
     let tracks: [Track]
-    let above: CGFloat, foot: CGFloat           // the keyboard is in `foot`
+    let above: CGFloat, foot: CGFloat, high: CGFloat           // the keyboard is in `foot`
     @State private var text = ""
     @FocusState private var typing: Bool
     private let panels = Panels.shared
@@ -480,7 +415,7 @@ private struct Naming: View {
             let p = tracks.isEmpty ? AppModel.shared.chrome : q, ground = p.poster[0], type = p.over(ground)
             VStack(spacing: 0) {
                 PosterText(text: given.isEmpty ? otherwise : given, most: 4, lean: 0.5).fill(type.color.opacity(given.isEmpty ? 0.28 : 1))
-                    .padding(EdgeInsets(top: 58, leading: 16, bottom: 18, trailing: 16))
+                    .padding(EdgeInsets(top: 58, leading: 16, bottom: 18, trailing: AppModel.shared.wide ? 16 : max(16, AppModel.shared.clear.trailing)))          // and not under the clock of a closed Duo
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .overlay(alignment: .topLeading) {
                         Button { panels.close() } label: { Key(symbol: "xmark", inks: p, side: 38, ground: ground).frame(width: 60, height: 50).contentShape(.rect) }.accessibilityLabel("Cancel")
@@ -497,6 +432,7 @@ private struct Naming: View {
                 }
             }
             .padding(.top, above).padding(.bottom, foot)
+            .frame(height: AppModel.shared.wide ? min(high, 330) + foot : high + above + foot)          // all there is over the keyboard; on two pages a card
             .background { VStack(spacing: 0) { ground.color; p.ink.frame(height: foot) } }
         }
         .onAppear {

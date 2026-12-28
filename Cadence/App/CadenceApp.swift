@@ -57,6 +57,10 @@ final class AppModel {
     var chrome = AppModel.savedPalette                      // everything else's colours: follow when the stage is still
     private static let savedPalette = UserDefaults.standard.data(forKey: "palette-3").flatMap { try? JSONDecoder().decode(Palette.self, from: $0) } ?? Palette()
     var scrollRequest: ScrollRequest?
+    var clear = EdgeInsets()                                // what the screen keeps for itself at its edges
+    var across: CGFloat = 0                                 // how wide it is
+    var leap: Leap?                                         // a page of songs is to go to this one
+    var wide = false                                        // two pages side by side: an open iPhone Duo, an iPad on its side
     var turning = false                                     // a page of the player is on its way: what is laid over it steps out
     var marked = Marking.on {                               // which of the two versions of the controls (Design/Controls)
         didSet { Marking.on = marked; UserDefaults.standard.set(marked, forKey: "marked") }
@@ -89,9 +93,21 @@ final class AppModel {
         path.append(NodePath(keys: [SearchPage.key]))
     }
 
+    func settings() {
+        if path.last?.keys != [SettingsPage.key] { path.append(NodePath(keys: [SettingsPage.key])) }
+    }
+
     func openPlayer() {
         guard Player.shared.current != nil else { return }
         Haptics.shared.prepare()
+        let flight = Flight.shared
+        if flight.can, !playerOpen {
+            // From wherever the song's cover is to be seen: its album's page, the home page, the bar at the foot.
+            let page = Flight.page(path.last?.keys ?? []), t = Player.shared.current, here = path.last.flatMap { Library.shared.node(keyPath: $0.keys) }
+            let a = here?.kind == .album && here?.allTracks.contains { $0.id == t?.id } == true && flight.there(page) ? page : path.isEmpty ? Flight.home : Flight.bar
+            flight.go(from: a, to: Flight.player, track: t, opens: true) { [self] in playerOpen = true }
+            return
+        }
         withAnimation(.spring(response: 0.28, dampingFraction: 0.9)) { playerOpen = true }
     }
 
@@ -104,8 +120,33 @@ final class AppModel {
     /// One step back from the player: the queue is covered again, and from there it is back to the list that is playing, centred on this song.
     func leavePlayer() {
         if Lift.shared.open { Lift.shared.close(); return }
-        if let ctx = Player.shared.context, let t = Player.shared.current { show(ctx, centerOn: t.id) }
+        let flight = Flight.shared, ctx = Player.shared.context, t = Player.shared.current
+        if flight.can, playerOpen {
+            let b = (ctx?.keyPath ?? path.last?.keys).map(Flight.page) ?? Flight.home
+            flight.go(from: Flight.player, to: ctx?.kind == .album ? b : path.isEmpty && ctx == nil ? Flight.home : Flight.bar, track: t, opens: false) { [self] in
+                if let ctx, let t { show(ctx, centerOn: t.id) }
+                listTask?.cancel(); follow()
+                playerOpen = false; Lift.shared.drop(); Lift.shared.dropped()
+            }
+            return
+        }
+        if let ctx, let t { show(ctx, centerOn: t.id) }
         closePlayer()
+    }
+
+    /// Something on a wall of covers was tapped.
+    func open(_ n: Node) {
+        guard path.last?.keys != n.keyPath else { return }
+        let sleeve = n.kind == .album || n.kind == .playlist || (n.kind == .folder && n.holdsSongs)
+        Flight.shared.go(from: Flight.tile(n.keyPath), to: Flight.page(n.keyPath), track: n.kind == .playlist ? nil : n.cover, cover: sleeve, opens: true) { [self] in path.append(NodePath(keys: n.keyPath)) }
+    }
+    /// One page back; a cover goes back to where it hung.
+    func back() {
+        guard let keys = path.last?.keys else { return }
+        let page = Flight.page(keys), n = Library.shared.node(keyPath: keys), hung = path.count > 1 && n?.kind != .category
+        if Flight.shared.can, hung, Flight.shared.there(page) {
+            Flight.shared.go(from: page, to: Flight.tile(keys), track: n?.kind == .playlist ? nil : n?.cover, opens: false) { [self] in path.removeLast() }
+        } else { path.removeLast() }
     }
 
     func go(to category: String, for t: Track) {
@@ -189,6 +230,11 @@ final class AppModel {
             if UserDefaults.standard.bool(forKey: "playerOpen") { playerOpen = true }
         }
         #if DEBUG || TRIALS
+        if Trial.has("-page"), let keys = path.last?.keys, let n = Library.shared.node(keyPath: keys) {          // the page it opened on, playing: scrolled to its middle, or (-up) with the player over it
+            Player.shared.level = 0                          // nobody asked to hear it
+            Player.shared.playNode(n, shuffle: false)
+            if Trial.has("-up") { trackChanged(); playerOpen = true; if Trial.has("-queue") { Task { try? await Task.sleep(for: .seconds(2)); Lift.shared.show() } } } else if let t = n.allTracks.dropFirst(n.allTracks.count / 2).first { show(n, centerOn: t.id) }
+        }
         if Trial.has("-demo") {          // the test run: an album playing, the player open
             let player = Player.shared
             if let albums = Library.shared.root.child(key: "albums"), albums.children.count > 2 { player.playNode(albums.children[albums.children.count / 2], shuffle: false) }

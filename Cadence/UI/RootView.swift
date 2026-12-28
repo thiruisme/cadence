@@ -26,18 +26,29 @@ struct RootView: View {
         #endif
     }
 
+    private func size(_ w: CGFloat, _ h: CGFloat, _ s: EdgeInsets) {
+        #if DEBUG || TRIALS
+        log.notice("CADENCE-SIZE \(w) x \(h), clear of \(s.top) \(s.leading) \(s.bottom) \(s.trailing)")
+        #endif
+    }
     private var surface: some View {
         GeometryReader { geo in
-            let height = geo.size.height + geo.safeAreaInsets.top + geo.safeAreaInsets.bottom
+            let height = geo.size.height + geo.safeAreaInsets.top + geo.safeAreaInsets.bottom, across = geo.size.width + geo.safeAreaInsets.leading + geo.safeAreaInsets.trailing
+            let wide = across > height && across >= 640
+            let _ = app.wide == wide ? () : size(across, height, geo.safeAreaInsets)
             ZStack {
+                Color.clear.onAppear {                      // the least a window of an iPad can be: a small iPhone's
+                    for case let s as UIWindowScene in UIApplication.shared.connectedScenes { s.sizeRestrictions?.minimumSize = CGSize(width: 375, height: 600) }
+                }.onChange(of: wide, initial: true) { app.wide = wide }.onChange(of: geo.safeAreaInsets, initial: true) { _, s in app.clear = s }.onChange(of: across, initial: true) { app.across = across }
                 NavigationStack(path: $app.path) {                        // made anew when the version of the controls changes
                     NodeListView(keys: [])
                         .navigationDestination(for: NodePath.self) { NodeListView(keys: $0.keys) }
                 }
                 .id(app.marked)
                 .safeAreaInset(edge: .bottom, spacing: 0) {
-                    if player.hasCurrent { MiniPlayer() }
+                    if player.hasCurrent, !wide { MiniPlayer() }
                 }
+                .overlay { if wide, player.hasCurrent, !app.path.isEmpty { VStack(spacing: 0) { Spacer(minLength: 0).allowsHitTesting(false); WideBar() }.ignoresSafeArea() } }
                 .accessibilityHidden(app.playerOpen)
 
                 if player.hasCurrent {
@@ -67,7 +78,7 @@ private struct PhoneClock: ViewModifier {
 private struct ChangeWatcher: View {
     private let player = Player.shared
     var body: some View {
-        Color.clear.onChange(of: player.change) { AppModel.shared.trackChanged() }
+        Color.clear.onChange(of: player.change, initial: true) { AppModel.shared.trackChanged() }          // at once, too: a song may have begun before there was a view to hear of it
     }
 }
 
@@ -147,7 +158,7 @@ struct MiniPlayer: View {
             // It is full only halfway down the mini player: above that the list shows through, behind the name too.
             let k: [(Double, Double)] = [(0, 0), (0.1, 0.06), (0.2, 0.22), (0.3, 0.48), (0.4, 0.73), (0.5, 0.9), (0.6, 0.98), (0.7, 1), (1, 1)]
             LinearGradient(stops: k.map { .init(color: c.base.opacity($0.1), location: $0.0) }, startPoint: .top, endPoint: .bottom)
-                .padding(.top, -34).ignoresSafeArea(edges: .bottom).allowsHitTesting(false)
+                .padding(.top, -34).ignoresSafeArea(edges: [.bottom, .horizontal]).allowsHitTesting(false)
         }
     }
 }

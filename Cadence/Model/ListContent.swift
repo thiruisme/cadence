@@ -88,6 +88,9 @@ struct ListContent: Sendable {
     var dividers = false         // sections are announced by a divider (year order)
     var marks: [ListMark] = []   // empty: the list is too short, or in no order one could look something up by
     var numbered = false         // an album in track order: rows show track numbers
+    var discs: [DiscRun] = []    // and then: which songs are on which disc
+
+    func disc(of i: Int) -> DiscRun? { discs.last { $0.first <= i } }
 
     /// The id of the row that holds this item, or the album or artist this song is in. Main thread only.
     func position(ofKey key: String) -> Int? {
@@ -110,6 +113,7 @@ struct ListContent: Sendable {
         let sort = setting.sort, reverse = setting.reverse
         c.items = sorted(node.children, by: sort, reverse: reverse)
         c.numbered = node.viewKey == "album" && sort == 0
+        if c.numbered { c.discs = DiscRun.runs(c.items) }
         let vk = node.viewKey
         // What the order groups by: 0 nothing, 1 title, 2 artist, 3 album, 4 year, 5 file or folder name, 6 length.
         var kind = 0

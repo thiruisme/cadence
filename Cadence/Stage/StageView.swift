@@ -44,20 +44,20 @@ private func mix(_ a: Float, _ b: Float, _ t: Float) -> Float { a + (b - a) * t 
 /// The SwiftUI face of the stage. Reading the player here is what makes a song change reach the view.
 struct Stage: View {
     var active: Bool
-    var topInset: CGFloat
+    var plans: [StagePlan]
     var barTop: CGFloat                 // from here down is the playing bar
     var onTap: () -> Void
     var onHold: () -> Void
     private let player = Player.shared
 
     var body: some View {
-        Representable(active: active, topInset: topInset, barTop: barTop, track: player.current, change: player.change, playing: player.isPlaying,
+        Representable(active: active, plans: plans, barTop: barTop, track: player.current, change: player.change, playing: player.isPlaying,
                       seeks: player.seekSerial, queue: player.queueSerial, onTap: onTap, onHold: onHold)
     }
 
     private struct Representable: UIViewRepresentable {
         var active: Bool
-        var topInset: CGFloat, barTop: CGFloat
+        var plans: [StagePlan], barTop: CGFloat
         var track: Track?
         var change: TrackChange
         var playing: Bool
@@ -68,7 +68,7 @@ struct Stage: View {
         func makeUIView(context: Context) -> StageView { StageView() }
         func updateUIView(_ v: StageView, context: Context) {
             v.onTap = onTap; v.onHold = onHold
-            v.place(topInset: topInset, barTop: barTop)
+            v.place(plans, barTop: barTop)
             v.sync(track: track, change: change, playing: playing, queue: queue)
             v.setActive(active)
         }
@@ -91,7 +91,10 @@ final class StageView: UIView {
 
     var onTap: () -> Void = {}
     var onHold: () -> Void = {}
-    private var topInset: CGFloat = 0, barTop: CGFloat = 0
+    private var plans: [StagePlan] = [], barTop: CGFloat = 0           // the page's; and, on two pages, the one it folds into beside the queue
+    private var plan = StagePlan(width: 100, top: 0, bar: 100)
+    private var fold: Float { plans.count > 1 ? Float(Lift.shared.part) : 0 }
+    private var set: Int { fold < 0.5 ? 0 : 1 }
 
     // ----- Who is on stage -----
     @MainActor private final class Act {
@@ -125,6 +128,9 @@ final class StageView: UIView {
             rows.withUnsafeMutableBufferPointer { s.write(now + 2, into: $0.baseAddress! + ((roll + 2) & 63) * 16) }
         }
 
+        /// The page keeps to what is printed on it.
+        func keep(_ s: Score, _ dt: Double) { if score == nil { set(s, 0) }; since += dt }
+
         // The letters: how much each end of each line is being pushed, 0...1, and by what it is measured.
         var push = [Float](repeating: 0, count: 8), usual = [Float](repeating: 0.3, count: 8)
         var lift: Float = 0                                      // 0: standing as a page that waits, 1: moved by the song
@@ -138,7 +144,7 @@ final class StageView: UIView {
         func dress(_ p: Palette) {
             look = Look(p, name: track?.albumName ?? "", number: track?.trackNo ?? 0)
             page.pattern = look.pattern
-            page.ground = look.ground.linear; page.first = look.first.linear; page.second = look.second.linear; page.block = look.block.linear
+            page.ground = look.ground.linear; page.first = look.first.linear; page.second = look.second.linear; page.block = look.block.linear; page.third = look.third.linear
             ink = look.ink.linear; type = look.type.linear; paper = p.poster[3].linear
             // The badge is in another of the cover's inks than the block it lies on and the letters beside it.
             let on = [p.poster[0], p.poster[3], p.poster[1], p.poster[4]].first { $0 != look.block && $0 != look.type && $0.contrast(look.block) > 1.7 } ?? look.type
@@ -178,7 +184,7 @@ final class StageView: UIView {
     private var side: Float = 300, middle = SIMD2<Float>(0, 0), split: Float = 0
     private var titleBox = SIMD4<Float>.zero, printBox = SIMD4<Float>.zero, labelBox = SIMD4<Float>.zero
     private static let margin: Float = 16
-    private var gapX: Float { Float(bounds.width) }
+    private var gapX: Float { plan.page }
     private var gapY: Float { side }                 // the travel that deals one cover off the stack
     private static let rows = 13, columns = 6
 
@@ -207,37 +213,42 @@ final class StageView: UIView {
         for (name, gone) in [(UIApplication.didEnterBackgroundNotification, true), (UIApplication.willEnterForegroundNotification, false), (UIApplication.didBecomeActiveNotification, false)] {
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.away = gone; self?.refreshNeighbours() } }
         }
-        Lift.shared.seen = { [weak self] in self.map { -$0.convert(CGPoint.zero, to: nil).y } ?? 0 }
+        Motion.shared.changed = { [weak self] in self?.wake() }
+        Lift.shared.moves = { [weak self] in self?.wake() }
+        Lift.shared.seen = { [weak self] in Lift.shared.aside ? Lift.shared.y : self.map { -$0.convert(CGPoint.zero, to: nil).y } ?? 0 }
     }
     required init?(coder: NSCoder) { fatalError() }
 
     // ----- Being on screen -----
 
-    func place(topInset: CGFloat, barTop: CGFloat) {
-        guard topInset != self.topInset || barTop != self.barTop else { return }
-        self.topInset = topInset; self.barTop = barTop
+    func place(_ p: [StagePlan], barTop: CGFloat) {
+        guard p != plans || barTop != self.barTop else { return }
+        plans = p; self.barTop = barTop
         setNeedsLayout()
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        guard bounds.width > 0, bounds.height > 0 else { return }
+        guard bounds.width > 0, bounds.height > 0, let first = plans.first else { return }
         let scale = window?.screen.scale ?? traitCollection.displayScale
         contentScaleFactor = scale
         metal.drawableSize = CGSize(width: bounds.width * scale, height: bounds.height * scale)
-        let w = Float(bounds.width), top = Float(topInset), bar = Float(barTop)
-        let plan = StagePlan(width: w, top: top, bar: bar), first = plan.first
-        side = plan.side
-        middle = SIMD2(w / 2, first + side / 2)
-        split = (first + side - 34).rounded()
-        printBox = SIMD4(Self.margin, bar - 8 - 60, w - Self.margin * 2, 60)
-        labelBox = SIMD4(Self.margin, plan.label, w - Self.margin * 2, StagePlan.labelHigh)
-        let y = labelBox.y + labelBox.w + 9
-        titleBox = SIMD4(Self.margin, y, w - Self.margin * 2, max(40, printBox.y - 9 - y))
-        wardrobe?.room(title: CGSize(width: CGFloat(titleBox.z), height: CGFloat(titleBox.w)), print: Credits.Room(width: CGFloat(printBox.z), label: CGFloat(labelBox.w), foot: CGFloat(printBox.w)), scale: scale)
+        take(plans.count > 1 ? StagePlan.mix(first, plans[1], fold) : first)
+        wardrobe?.room(plans.map { p in
+            Wardrobe.Room(title: CGSize(width: CGFloat(p.title.z), height: CGFloat(p.title.w)),
+                          print: Credits.Room(width: CGFloat(p.print.z), label: CGFloat(p.label.w), foot: CGFloat(p.print.w), who: p.lead == 0 ? CGFloat(p.label.z) : nil))
+        }, scale: scale)
         grip = CGPoint(x: CGFloat(middle.x), y: CGFloat(middle.y))
-        refreshNeighbours()
+        // While a window is being resized the letters are not set anew at every step of it.
+        sizing?.cancel()
+        if laid { sizing = Task { [weak self] in if (try? await Task.sleep(for: .milliseconds(120))) != nil { self?.refreshNeighbours(); self?.wake() } } } else { laid = true; refreshNeighbours() }
         wake()
+    }
+    private var laid = false, sizing: Task<Void, Never>?
+    private func take(_ p: StagePlan) {
+        plan = p
+        side = p.side; middle = SIMD2(p.centre, p.middle); split = p.split
+        printBox = p.print; labelBox = p.label; titleBox = p.title
     }
 
     override func willMove(toWindow newWindow: UIWindow?) {
@@ -373,14 +384,14 @@ final class StageView: UIView {
             panUndecided = true; axisLocked = false; lifting = false
             if beside { aside(g, t, v) } else { decide(g, t, v) }
         case .changed:
-            if lifting { Lift.shared.moved(t.y - dragStart); return }
+            if lifting { Lift.shared.moved((plans.count > 1 ? t.x : t.y) - dragStart); return }
             if panUndecided { if beside { aside(g, t, v) } else { decide(g, t, v) }; return }
             guard dragAxis >= 0 else { return }
             reconsider(t)
             dragMoved((dragAxis == 0 ? t.x : t.y) - dragStart)
         case .ended:
             if panUndecided { if beside { aside(g, t, v, now: true) } else { decide(g, t, v, now: true) } }          // a flick too short to have been read yet
-            if lifting { lifting = false; Lift.shared.ended(v.y); return }
+            if lifting { lifting = false; Lift.shared.ended(plans.count > 1 ? v.x : v.y); return }
             guard dragAxis >= 0 else { return }
             let speed = dragAxis == 0 ? v.x : v.y
             var gone = (dragAxis == 0 ? t.x : t.y) - dragStart
@@ -402,6 +413,13 @@ final class StageView: UIView {
         panUndecided = false
         var dx = abs(t.x) / max(gone, 1), dy = abs(t.y) / max(gone, 1)
         if speed > 100 { dx += abs(v.x) / speed; dy += abs(v.y) / speed }
+        if plans.count > 1 {
+            // Two pages: the queue comes in from the right, and goes back there.
+            if dx > dy * 1.2, t.x < 0 || Lift.shared.open { lifting = true; dragStart = t.x; Lift.shared.began(); return }
+            if !now { g.isEnabled = false; g.isEnabled = true }
+            onTap()
+            return
+        }
         if dy * 1.25 >= dx, t.y < 0 || Lift.shared.open {
             lifting = true; dragStart = t.y
             Lift.shared.began()
@@ -582,12 +600,12 @@ final class StageView: UIView {
 
     /// Step everything by `dt`. Returns whether anything is still moving.
     private func advance(_ dt: Float) -> Bool {
-        let playing = player.isPlaying
+        let playing = player.isPlaying, still = Motion.shared.still
         let was = heard
-        if playing { heard += Double(dt); if !player.isScrubbing { act.turn += dt * 0.55 } }
+        if playing { heard += Double(dt); if !player.isScrubbing, !still { act.turn += dt * 0.55 } }
         let off = player.time - heard
         heard += abs(off) > 2 && !player.isScrubbing ? off : off * Double(1 - exp(-dt / (abs(off) > 0.25 ? 0.05 : 0.5)))       // from the beginning again: at once
-        var moving = playing || abs(heard - was) > 0.0005 || dragAxis >= 0
+        var moving = !still && (playing || abs(heard - was) > 0.0005) || dragAxis >= 0          // a print is drawn once
         func go(_ m: Bool) { if m { moving = true } }
 
         if let map = wardrobe?.map(act.track) { map.read(heard, into: &moment) } else { moment = SongMap.Moment() }
@@ -595,7 +613,8 @@ final class StageView: UIView {
         let winding = player.isScrubbing
         calm.target = winding ? 1 : 0; calm.response = winding ? 0.22 : 0.5
         go(calm.settle(dt, 0.002))
-        act.print(wardrobe?.score(act.track) ?? act.spare, heard, Double(dt), unhurried: winding)
+        let score = wardrobe?.score(act.track) ?? act.spare
+        if still { act.keep(score, Double(dt)) } else { act.print(score, heard, Double(dt), unhurried: winding) }
         if act.since < 0.4 { moving = true }
         listen(dt)
 
@@ -623,7 +642,7 @@ final class StageView: UIView {
     /// last few seconds that pushes; it strikes at once and falls away quickly. Smoothing it further, even from
     /// knowledge of what comes next, was tried and looked out of time with the song.
     private func listen(_ dt: Float) {
-        let n = min(4, max(1, wardrobe?.title(act.track)?.lines ?? 1)), width = 16 / n
+        let n = min(4, max(1, wardrobe?.title(act.track, set)?.lines ?? 1)), width = 16 / n
         act.lift += (1 - act.lift) * (1 - exp(-dt / 0.12))
         for i in 0..<n {
             for end in 0..<2 {
@@ -641,7 +660,7 @@ final class StageView: UIView {
     /// Where the lines of a title are cut: its own standing pose, and on top of that what the song does to it.
     private func cuts(_ a: Act, _ n: Int) -> (left: [Float], right: [Float]) {
         let still = PosterType.cuts(n, turn: 0, seed: a.look.seed, lean: 0.34)
-        let k = a.lift * (a === act ? awake : 1)
+        let k = Motion.shared.still ? 0 : a.lift * (a === act ? awake : 1)
         if n <= 1 {
             func top(_ rest: Float, _ p: Float) -> Float { max(0, mix(rest, 0.46 * (1 - p), k * 0.85)) }
             return ([top(still.left[0], a.push[0]), 1], [top(still.right[0], a.push[1]), 1])
@@ -668,7 +687,7 @@ final class StageView: UIView {
         if u == 0 { return 0 }
         let k = Float(way), v = u * k                                         // measured so that going on is downwards, from 0 to -1
         let whole = floor(v), gone = 1 - (v - whole)                         // how much of this change is done
-        let lag = UIAccessibility.isReduceMotionEnabled ? 1 : 1 + 0.17 * min(far, 6)
+        let lag = Motion.shared.still ? 1 : 1 + 0.17 * min(far, 6)
         return k * (whole + 1 - pow(gone, lag))
     }
 
@@ -693,9 +712,12 @@ final class StageView: UIView {
         needsDraw = false
         let W = Float(bounds.width), H = Float(bounds.height)
         var s = StageDraw()
-        s.size = SIMD2(W, H); s.split = split; s.middle = middle
+        let folded = fold
+        if plans.count > 1 { take(StagePlan.mix(plans[0], plans[1], folded)) }
+        s.size = SIMD2(W, H); s.split = split; s.middle = middle; s.right = plan.right; s.strip = plan.strip; s.page = plan.page
         s.awake = 1 - max(0, min(1, sleep.value)) * 0.86
-        s.bands = fast
+        let still = Motion.shared.still
+        s.bands = still ? [Float](repeating: 0.6, count: 16) : fast
         let light = min(1.4, Float((window?.screen.currentEDRHeadroom ?? 1) - 1) * 0.7) + 0.12
         let colour = 1 - max(0, min(1, sleep.value))
 
@@ -704,12 +726,16 @@ final class StageView: UIView {
             if a !== act { a.wait(wardrobe?.score(a.track) ?? a.spare) }
             p.at = Float(a.roll & 63) + 64 - Float(pow(1 - min(1, a.since / Score.quick), 3))        // the rows are kept in a ring of 64
             p.steps = a.rows
-            p.flash = a === act ? Float(exp(-a.since / 0.10)) * light * s.awake * (1 - calm.value) : 0
-            if let art = wardrobe?.title(a.track) { p.type.append(TypeDraw(art: art, box: titleBox, cuts: cuts(a, art.lines), gap: 6, colour: a.type)) }
-            if let c = wardrobe?.print(a.track) {
+            p.flash = a === act && !still ? Float(exp(-a.since / 0.10)) * light * s.awake * (1 - calm.value) : 0
+            // Folding, the letters of one page go down on their line, and those of the other get up.
+            let up = folded == 0 ? 1 : folded < 0.5 ? max(0, 1 - folded / 0.42) : max(0, (folded - 0.58) / 0.42)
+            if up > 0, let art = wardrobe?.title(a.track, set) {
+                p.type.append(TypeDraw(art: art, box: SIMD4(titleBox.x, titleBox.y + titleBox.w * (1 - up), titleBox.z, titleBox.w * up), cuts: cuts(a, art.lines), gap: 6, colour: a.type))
+            }
+            if up > 0.02, let c = wardrobe?.print(a.track, set) {
                 func plain(_ art: TypeArt, _ box: SIMD4<Float>, _ colour: SIMD4<Float>) { p.type.append(TypeDraw(art: art, box: box, cuts: ([0, 1], [0, 1]), gap: 0, colour: colour)) }
                 if let who = c.who {
-                    plain(who, SIMD4(labelBox.x + (labelBox.z - c.whoWidth) / 2, labelBox.y, c.whoWidth, labelBox.w), a.type)
+                    plain(who, SIMD4(labelBox.x + (labelBox.z - c.whoWidth) * plan.lead, labelBox.y, c.whoWidth, labelBox.w), a.type)
                 }
                 if let album = c.album { plain(album, SIMD4(printBox.x, printBox.y, c.albumWidth, printBox.w), a.type) }
                 if let number = c.number {
@@ -724,6 +750,7 @@ final class StageView: UIView {
             return s.pages.count - 1
         }
         func card(_ a: Act?, _ t: Track?, at m: SIMD2<Float>, _ size: Float, back: Float = 0, away: Float = 1, fade: Float = 1, window: SIMD4<Float>? = nil) {
+            if back == 0, away == 0, Flight.shared.hides == Flight.player { return }          // it is still on its way here
             let w = side * size
             let there = fade * min(1, 2 - back) * (1 - 0.4 * min(1, back) * (1 - colour))              // while the song rests, the ones behind step back
             s.cards.append(CardDraw(at: m - SIMD2(w / 2, w / 2), side: w, cover: wardrobe?.cover(t), there: there,
@@ -740,8 +767,8 @@ final class StageView: UIView {
             let beside = row.filter { abs(Float($0.key) + x) < 1.5 }.map { (slot: $0.key, page: add($0.value)) }
             let h = H / Float(Self.rows)
             for i in 0..<Self.rows {
-                let top = h * Float(i), d = strip(x, way[0], abs(top + h / 2 - Float(grip.y)) / h) * W
-                s.strips.append(StripDraw(window: SIMD4(0, top, W, h), pages: ([(0, me)] + beside.map { ($0.slot, $0.page) }).map { ($0.1, SIMD2(d + Float($0.0) * W, 0)) }))
+                let top = h * Float(i), d = strip(x, way[0], abs(top + h / 2 - Float(grip.y)) / h) * plan.page
+                s.strips.append(StripDraw(window: SIMD4(0, top, W, h), pages: ([(0, me)] + beside.map { ($0.slot, $0.page) }).map { ($0.1, SIMD2(d + Float($0.0) * plan.page, 0)) }))
             }
         } else {
             let beside = column.filter { abs(Float($0.key) + y) < 1.5 }.map { (slot: $0.key, page: add($0.value)) }
@@ -760,7 +787,7 @@ final class StageView: UIView {
                 stack.append((Float(k) + y, column[k], t))
             }
             let still = y == 0 && Thrift.on                                    // then what lies under the front cover need not be drawn at all
-            if still { s.hidden = SIMD4(middle.x - side / 2 + 1, middle.y - side / 2 + 1, middle.x + side / 2 - 1, middle.y + side / 2 - 1) }
+            if still, Flight.shared.hides != Flight.player { s.hidden = SIMD4(middle.x - side / 2 + 1, middle.y - side / 2 + 1, middle.x + side / 2 - 1, middle.y + side / 2 - 1) }
             for c in stack.sorted(by: { abs($0.d) > abs($1.d) }) where abs(c.d) < 2 {
                 let (oy, size) = lie(c.d)
                 let shows: SIMD4<Float>? = !still || c.d == 0 ? nil : c.d < 0 ? SIMD4(0, 0, W, middle.y - side / 2 + 1) : SIMD4(0, middle.y + side / 2 - 1, W, H)
@@ -773,15 +800,15 @@ final class StageView: UIView {
                 let window = SIMD4<Float>(0, h * Float(i), W, h), d = s.strips[i].pages[0].offset.x
                 guard window.y < middle.y + reach, window.y + h > middle.y - reach else { continue }
                 for (slot, a) in [(0, act)] + row.map({ ($0.key, $0.value) }) {
-                    let ox = d + Float(slot) * W
-                    guard abs(ox) < W else { continue }
+                    let ox = d + Float(slot) * plan.page
+                    guard abs(ox) < plan.page else { continue }
                     for k in [-1, 1] {
                         guard let t = peeks[k] else { continue }
                         let (oy, size) = lie(Float(k)), half = side * size / 2
                         guard window.y < middle.y + oy + half, window.y + h > middle.y + oy - half else { continue }
                         card(nil, t, at: middle + SIMD2(ox, oy), size, back: 1, window: window)
                     }
-                    card(a, a.track, at: middle + SIMD2(ox, 0), 1, away: abs(ox) / W, window: window)
+                    card(a, a.track, at: middle + SIMD2(ox, 0), 1, away: abs(ox) / plan.page, window: window)
                 }
             }
         }
@@ -805,23 +832,7 @@ final class StageView: UIView {
 
     var stats: Stats? { renderer?.stats }
     fileprivate var bass: Float { moment.bands[0..<4].reduce(0, +) / 4 }
-    fileprivate var lean: [Float] { let c = cuts(act, max(1, wardrobe?.title(act.track)?.lines ?? 1)); return c.left + c.right }
-}
-
-/// Where things are on the poster, for what is drawn on it and for what is laid over it.
-struct StagePlan {
-    static let labelHigh: Float = 28, peek: Float = 44, margin: Float = 16, foot: Float = 60
-    let side: Float, first: Float                    // the cover, and its top
-    let album: Float                                 // the middle of the line under the title: the album, the heart, the number
-    var middle: Float { first + side / 2 }
-    var label: Float { first + side + Self.peek + 10 }                       // the line with the artist's name
-    /// How far the page is lifted off the queue: the covers leave, and the artist's line comes to rest at the top.
-    func lift(_ top: CGFloat) -> CGFloat { CGFloat(label) - top - 2 }
-    init(width: Float, top: Float, bar: Float) {
-        side = min(width - 84, (bar - top) * 0.48).rounded()
-        first = top - 4 + Self.peek
-        album = bar - 8 - Self.foot / 2
-    }
+    fileprivate var lean: [Float] { let c = cuts(act, max(1, wardrobe?.title(act.track, set)?.lines ?? 1)); return c.left + c.right }
 }
 
 #if DEBUG || TRIALS

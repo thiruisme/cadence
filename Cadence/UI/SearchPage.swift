@@ -24,8 +24,13 @@ struct SearchPage: View {
         }
         let _ = reach.key = { n in rows.indices.contains(n - 1) ? rows[n - 1].key : nil }
         GeometryReader { geo in
-            VStack(spacing: 0) {
-                field(look, c, geo.size.width - 116).padding(.top, geo.safeAreaInsets.top).background(look.block.color)
+            let wide = app.wide, half = (geo.size.width / 2).rounded()
+            (wide ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))) {
+                VStack(spacing: 0) {
+                    field(look, c, (wide ? half : geo.size.width) - 116).padding(.top, geo.safeAreaInsets.top).background(look.block.color)
+                    if wide { PatternView(look: look).accessibilityHidden(true).onTapGesture { typing.toggle() } }
+                }
+                .frame(width: wide ? half : nil)
                 List {
                     Group {
                         Color.clear.frame(height: 1).background { ListReach.Finder(reach: reach) }
@@ -37,16 +42,22 @@ struct SearchPage: View {
                 .environment(\.defaultMinListRowHeight, 1)
                 .scrollContentBackground(.hidden).scrollIndicators(.hidden)
                 .scrollDismissesKeyboard(.immediately)
-                .contentMargins(.bottom, player.hasCurrent ? MiniPlayer.clear : 0, for: .automatic)
+                .contentMargins(.bottom, app.wide ? WideRoom.foot : player.hasCurrent ? MiniPlayer.clear : 0, for: .automatic)
+                .padding(.trailing, wide ? WideRoom.side : 0).padding(.top, wide ? WideRoom.bar : 0)
+                .overlay(alignment: .trailing) {
+                    if wide, WideRoom.side > 0 { VStack(spacing: 0) { look.block.color.frame(height: WideRoom.clock); PatternStrip(look: look) }.frame(width: WideRoom.side).allowsHitTesting(false).accessibilityHidden(true) }
+                }
                 .onScrollPhaseChange { _, now in Smooth.shared.hold(now != .idle, by: reach) }
                 .onDisappear { Smooth.shared.hold(false, by: reach) }
                 .overlay(alignment: .top) {
-                    if search.query.trimmingCharacters(in: .whitespaces).isEmpty { PatternView(look: look).ignoresSafeArea().accessibilityHidden(true).onTapGesture { typing.toggle() } }
+                    if wide, search.query.trimmingCharacters(in: .whitespaces).isEmpty { EmptyView() }
+                    else if search.query.trimmingCharacters(in: .whitespaces).isEmpty { PatternView(look: look).ignoresSafeArea().accessibilityHidden(true).onTapGesture { typing.toggle() } }
                     else if rows.isEmpty, search.answered == search.query { Blank(title: "No results", inks: c) }
                 }
                 .background(c.ink)
             }
-            .ignoresSafeArea(.container, edges: .top)
+            .overlay(alignment: .top) { if wide { c.ink.frame(height: WideRoom.bar) } }          // an iPad's clock stands on the dark bar, as on every page
+            .ignoresSafeArea(.container, edges: wide ? .all : .top)
         }
         .background(c.ink)
         .toolbar(.hidden, for: .navigationBar)
@@ -54,7 +65,7 @@ struct SearchPage: View {
         .background { SwipeBack() }
         .onAppear {
             search.ready()
-            if app.path.last?.keys == [Self.key] { app.paleTop = c.over(look.block) == c.poster[4]; app.pastHead = false }
+            if app.path.last?.keys == [Self.key] { app.paleTop = !(app.wide && WideRoom.bar > 0) && c.over(look.block) == c.poster[4]; app.pastHead = false }
             if search.query.isEmpty { typing = true }
         }
         .onChange(of: library.version) { search.look() }

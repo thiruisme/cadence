@@ -20,6 +20,7 @@ final class ListReach {
     /// A thing in a list and what a hand can do to it.
     struct Spot {
         var from: CGFloat = 0, to: CGFloat                  // the part of its row it takes
+        var above: CGFloat = 0                              // what stands over it in the same row and has no part in it
         var inks: Palette
         var leaves = false                                  // it changes its place when it is queued (in the queue's own list)
         var queue: ((PlayQueue.Place) -> Void)?             // a song
@@ -27,7 +28,8 @@ final class ListReach {
     }
     struct Hit { let spot: Spot, frame: CGRect, cell: UICollectionViewCell, list: UICollectionView }
 
-    weak var list: UICollectionView? { didSet { if let list, list !== oldValue { found?(list) } } }
+    weak var list: UICollectionView? { didSet { if let list, list !== oldValue { found?(list); words.lay(on: list) } } }
+    let words = StickyWords()                              // the discs' names, on an album's page
     var found: ((UICollectionView) -> Void)?
     /// Filled in by the page: what is in a row (the head is row 0) at `x`, the row being so wide.
     var spot: (_ row: Int, _ x: CGFloat, _ width: CGFloat) -> Spot? = { _, _, _ in nil }
@@ -50,8 +52,8 @@ final class ListReach {
         for r in all.allObjects {
             guard let l = r.list, l.window != nil, l.isDescendant(of: view) else { continue }
             let q = view.convert(p, to: l)
-            guard l.bounds.contains(q), let at = l.indexPathForItem(at: q), let cell = l.cellForItem(at: at), let s = r.spot(at.item, q.x - cell.frame.minX, cell.frame.width) else { continue }
-            return Hit(spot: s, frame: CGRect(x: cell.frame.minX + s.from, y: cell.frame.minY, width: s.to - s.from, height: cell.frame.height), cell: cell, list: l)
+            guard l.bounds.contains(q), let at = l.indexPathForItem(at: q), let cell = l.cellForItem(at: at), let s = r.spot(at.item, q.x - cell.frame.minX, cell.frame.width), q.y >= cell.frame.minY + s.above else { continue }
+            return Hit(spot: s, frame: CGRect(x: cell.frame.minX + s.from, y: cell.frame.minY + s.above, width: s.to - s.from, height: cell.frame.height - s.above), cell: cell, list: l)
         }
         return nil
     }
@@ -212,7 +214,7 @@ final class Pulled {
     private var far: CGFloat { x < 0 ? 40 : 56 }
 
     init?(_ h: ListReach.Hit) {
-        let inCell = CGRect(x: h.spot.from, y: 0, width: h.frame.width, height: h.frame.height)
+        let inCell = CGRect(x: h.spot.from, y: h.spot.above, width: h.frame.width, height: h.frame.height)
         guard h.spot.queue != nil, let pic = h.cell.resizableSnapshotView(from: inCell, afterScreenUpdates: false, withCapInsets: .zero) else { return nil }
         hit = h; picture = pic
         box.frame = h.frame
@@ -296,7 +298,7 @@ struct SwipeBack: UIViewRepresentable {
             let mine = nav.view.gestureRecognizers?.lazy.compactMap { $0 as? PageSwipe }.first ?? {
                 let g = PageSwipe(mayGoBack: { !AppModel.shared.path.isEmpty }, leaves: { [weak nav] p in
                     guard let v = nav?.view else { return true }
-                    return p.x > v.bounds.width - ListScrubber.reach && p.y > v.safeAreaInsets.top + 50 && AppModel.shared.hasStrip          // the strip down the side
+                    return p.x > v.bounds.width - (AppModel.shared.wide ? WideRoom.column : ListScrubber.reach) && p.y > v.safeAreaInsets.top + 50 && AppModel.shared.hasStrip          // the strip down the side
                 }, back: { [weak nav] toLeft in Self.back(nav, toLeft) })
                 g.lay(on: nav.view)
                 return g
@@ -307,6 +309,7 @@ struct SwipeBack: UIViewRepresentable {
         private static func back(_ nav: UINavigationController?, _ toLeft: Bool) {
             let app = AppModel.shared
             guard !app.path.isEmpty else { return }
+            if app.wide { app.back(); return }
             guard toLeft, let page = nav?.view, let old = page.snapshotView(afterScreenUpdates: false) else { app.path.removeLast(); return }
             // The page leaves the way the finger went: a picture of it slides off to the left, and the one before is already there.
             old.frame = page.bounds
