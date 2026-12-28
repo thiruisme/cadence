@@ -1,9 +1,12 @@
-// WaveStrip — the song's outline as a strip that is pulled along under a needle: the
-// needle stands still in the middle and the song moves. What has been played lies to its left, in the
-// loud ink; what is to come lies to its right. Swiped up it lifts the player's page off the queue, as beside it.
+// WaveStrip — the song's outline and a needle. The song begins at the left edge and stands still while the
+// needle runs to the middle; from there on the needle stands still and the song moves. What has been played
+// lies to the needle's left, in the loud ink; what is to come lies to its right. Swiped up it lifts the
+// player's page off the queue, as beside it.
 //
 // Pulled by hand it follows the finger point for point, from wherever it is touched. Let go while
 // it is moving it runs on a little and comes to a stop by itself; a finger catches it at any moment.
+// The needle stays where it was, and the song may leave the edge. If it is far out for a second, both drift
+// to the middle, where there is room either way. Let go, they return to their place.
 // When the song rests the needle becomes a play sign; pulled by hand, it is a needle again.
 // The strip is two copies of one shape, each behind its own half of a window, so moving it costs nothing.
 
@@ -28,6 +31,9 @@ struct WaveStrip: UIViewRepresentable {
         self.pitch = pitch; self.tall = tall; self.top = top; self.mirror = mirror; self.overshoot = overshoot; self.signs = signs; self.live = live; self.handles = handles; self.bar = bar
     }
 
+    /// A song is never shorter than the page: on a wide one its bars stand further apart, by whole points.
+    static func pitch(_ least: CGFloat, across: CGFloat) -> CGFloat { max(least, (across / CGFloat(WAVE_N)).rounded(.up)) }
+
     func makeUIView(context: Context) -> WaveView { WaveView() }
     func updateUIView(_ v: WaveView, context: Context) {
         v.set(pitch: pitch, tall: tall, top: top, mirror: mirror, overshoot: overshoot)
@@ -51,6 +57,10 @@ final class WaveView: UIView {
     private var loading: Task<Void, Never>?
     fileprivate var signs = false
     fileprivate var bar = false { didSet { if bar != oldValue { accessibilityTraits = bar ? [.adjustable, .updatesFrequently] : [.button, .adjustable, .updatesFrequently] } } }
+    private var off: CGFloat = 0                     // how far the needle is from where the song has it: a hand has taken it there, and let go it returns
+    private var far = 0.0, drift = 0.0               // how long the song has been far out, and how much of the way to the middle is done
+    private var from: (at: CGFloat, gone: CGFloat)?  // where the needle was when the hand came, and how much of the song was behind it
+    private var held: Bool { moved || glide != 0 || (touching && caught) }
     private var live = false, resting = false        // resting: the needle is a play sign
     private var sized = CGSize.zero, stale = false
     private var shown = 0.0                          // how far the song under the needle is, 0...1
@@ -151,7 +161,9 @@ final class WaveView: UIView {
     private func turn(animated: Bool = true) {
         let sign = signs && track != nil && !player.isPlaying && !moved && glide == 0
         guard sign != resting || !animated else { return }
+        let x = needle.position.x
         resting = sign
+        place()
         let p = needlePath(sign)
         if animated {
             // The line draws in to a bar, and the bar opens into the sign; or back.
@@ -161,6 +173,12 @@ final class WaveView: UIView {
             a.timingFunctions = [CAMediaTimingFunction(name: .easeIn), CAMediaTimingFunction(name: .easeOut)]
             a.preferredFrameRateRange = Thrift.motion
             needle.add(a, forKey: "path")
+            if needle.position.x != x {
+                let b = CABasicAnimation(keyPath: "position.x")
+                b.isAdditive = true; b.fromValue = x - needle.position.x; b.toValue = 0; b.duration = 0.34; b.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                b.preferredFrameRateRange = Thrift.motion
+                needle.add(b, forKey: "aside")
+            }
         } else { needle.removeAnimation(forKey: "path") }
         CATransaction.begin(); CATransaction.setDisableActions(true); needle.path = p; CATransaction.commit()
         CATransaction.begin(); CATransaction.setAnimationDuration(animated ? 0.34 : 0)
@@ -173,9 +191,7 @@ final class WaveView: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         CATransaction.begin(); CATransaction.setDisableActions(true)
-        let mid = (bounds.width / 2).rounded()
-        windows[0].frame = CGRect(x: 0, y: top, width: mid, height: tall + mirror)
-        windows[1].frame = CGRect(x: mid, y: top, width: bounds.width - mid, height: tall + mirror)
+        for w in windows { w.bounds.size.height = tall + mirror }
         CATransaction.commit()
         let other = stale || strips[0].path == nil               // the outline does not change with the width
         if bounds.size != sized || stale { sized = bounds.size; stale = false; turn(animated: false) }       // not on every pass: that would cut the needle's turn short
@@ -205,9 +221,17 @@ final class WaveView: UIView {
 
     private func place() {
         CATransaction.begin(); CATransaction.setDisableActions(true)
-        let x = -CGFloat(shown) * span
-        strips[0].position = CGPoint(x: windows[0].bounds.width + x, y: 0)
-        strips[1].position = CGPoint(x: x, y: 0)
+        let mid = (bounds.width / 2).rounded(), gone = CGFloat(shown) * span, dot = max(1, traitCollection.displayScale)
+        let rest = min(mid, gone)
+        if let from {
+            off = from.at + (mid - from.at) * CGFloat(drift * drift * (3 - 2 * drift)) - rest
+        }
+        let at = rest + off, line = (at * dot).rounded() / dot         // the needle falls on whole dots
+        windows[0].frame = CGRect(x: 0, y: top, width: line, height: tall + mirror)
+        windows[1].frame = CGRect(x: line, y: top, width: max(0, bounds.width - line), height: tall + mirror)
+        strips[0].position = CGPoint(x: at - gone, y: 0)
+        strips[1].position = CGPoint(x: at - gone - line, y: 0)
+        needle.position = CGPoint(x: max(resting ? 17 + 16 : 1.5, line) - mid, y: 0)       // the sign is wide: at the beginning it stands a little further in
         CATransaction.commit()
     }
 
@@ -240,7 +264,7 @@ final class WaveView: UIView {
             l.add(to: .main, forMode: .common)
             link = l
         }
-        let byHand = moved || glide != 0
+        let byHand = held || off != 0
         link?.preferredFrameRateRange = byHand ? Thrift.motion : idle
         if live, link?.isPaused == true { last = 0 }
         link?.isPaused = !live
@@ -252,9 +276,14 @@ final class WaveView: UIView {
         #if DEBUG || TRIALS
         if Load.resting { Load.ribbonTicks += 1 }
         #endif
-        if !moved, glide == 0, l.preferredFrameRateRange != idle { l.preferredFrameRateRange = idle }
+        if !held, off == 0, l.preferredFrameRateRange != idle { l.preferredFrameRateRange = idle }
         let dt = last == 0 ? 1.0 / 60 : min(0.1, l.timestamp - last)
         last = l.timestamp
+        if let from, held, drift < 1 {
+            let out = abs(CGFloat(shown) * span - from.gone) > 90          // about twenty seconds of a song
+            if drift > 0 || (out && far > 1) { drift = min(1, drift + dt / 1.4); if moved { place() } } else { far = out ? far + dt : 0 }
+        }
+        if !held { from = nil; far = 0; drift = 0; off *= CGFloat(exp(-15 * dt)); if abs(off) < 0.3 { off = 0 } }
         if moved { return }                                             // the hand places it
         if glide != 0 {
             let k: CGFloat = 7.5
@@ -266,12 +295,12 @@ final class WaveView: UIView {
             if glide == 0 { land() }
             return
         }
-        let target = now, off = target - shown
+        let target = now, behind = target - shown
         if player.isPlaying, player.duration > 0 { shown += dt / player.duration }
-        shown += off * (1 - exp(-dt / (abs(off) * Double(span) > 3 ? 0.045 : 0.4)))
+        shown += behind * (1 - exp(-dt / (abs(behind) * Double(span) > 3 ? 0.045 : 0.4)))
         if abs(target - shown) * Double(span) < 0.05 { shown = target }
         place()
-        if !player.isPlaying, shown == target { link?.isPaused = true; last = 0 }
+        if !player.isPlaying, shown == target, off == 0 { link?.isPaused = true; last = 0 }
     }
 
     // ----- The hand -----
@@ -313,6 +342,7 @@ final class WaveView: UIView {
             moved = true
             touchX = x                                                 // the points it took to be sure are not a jump
             grabbed = shown
+            if from == nil { let mid = (bounds.width / 2).rounded(), gone = CGFloat(shown) * span; from = (min(mid, gone) + off, gone) }
             player.isScrubbing = true
             run()
             turn()

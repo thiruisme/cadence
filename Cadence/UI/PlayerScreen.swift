@@ -37,7 +37,7 @@ struct PlayerScreen: View {
                         .accessibilityAction(.escape) { app.closePlayer() }
                         .accessibilityAction(named: "Queue") { Lift.shared.show() }
                         .accessibilityAction(named: "More") { Panels.shared.show(.playing) }
-                    Folding(whole: geo.size.width, folded: half) { PlayBar(foot: foot, third: wide) }
+                    Folding(whole: geo.size.width, folded: half) { PlayBar(foot: foot, third: wide, across: geo.size.width) }
                     if !wide { Margins(plan: plans[0]) } else { Margins(plan: plans[0]).modifier(Seen(when: false)); Margins(plan: plans[1]).modifier(Seen(when: true)) }
                 }
                 .modifier(Lifted())
@@ -78,6 +78,7 @@ struct PlayBar: View {
     static let height: CGFloat = 122
     var foot: CGFloat = 0
     var third = false                   // it runs on a shade of its own
+    var across: CGFloat = 0             // the whole page, also while the bar has only half of it
     private let player = Player.shared
     private let app = AppModel.shared
 
@@ -86,7 +87,7 @@ struct PlayBar: View {
         let c = Look(app.palette, name: player.current?.albumName ?? "", number: player.current?.trackNo ?? 0)
         let type = (third ? app.palette.over(c.third) : c.type).color
         ZStack(alignment: .top) {
-            WaveStrip(played: type, ahead: type.opacity(0.36), needle: type, tall: 56, top: 14, mirror: Self.height + foot - 70, overshoot: 14, signs: true, live: app.playerOpen)
+            WaveStrip(played: type, ahead: type.opacity(0.36), needle: type, pitch: WaveStrip.pitch(5, across: across), tall: 56, top: 14, mirror: Self.height + foot - 70, overshoot: 14, signs: true, live: app.playerOpen)
                 .frame(height: Self.height + foot)
         }
         .frame(height: Self.height + foot, alignment: .top)

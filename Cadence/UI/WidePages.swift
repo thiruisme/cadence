@@ -544,8 +544,10 @@ struct WideBar: View {
             .accessibilityAction { app.openPlayer() }
             .accessibilityAction(named: "Next song") { player.step(1) }
             .accessibilityAction(named: "Previous song") { player.step(-1) }
-            WaveStrip(played: on, ahead: on.opacity(0.38), needle: on, pitch: 4, tall: 26, top: 13, mirror: 14, live: !app.playerOpen, bar: true)
-                .frame(height: Self.high + foot)
+            GeometryReader { geo in
+                WaveStrip(played: on, ahead: on.opacity(0.38), needle: on, pitch: WaveStrip.pitch(4, across: geo.size.width), tall: 26, top: 13, mirror: 14, live: !app.playerOpen, bar: true)
+            }
+            .frame(height: Self.high + foot)
             Button { player.toggle(); Haptics.shared.play(.tick) } label: {
                 Image(systemName: player.isPlaying ? "pause.fill" : "play.fill").font(.system(size: 26, weight: .black)).position(x: WideRoom.line, y: Self.high / 2).frame(width: WideRoom.column, height: Self.high).contentShape(.rect)
             }
