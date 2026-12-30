@@ -58,8 +58,14 @@ Tamil and Japanese titles can be typed in Latin letters: `mazhai` finds மழ�
 ![Home page, albums and queue](docs/pages.webp)
 
 - Gapless playback
-- Playlists, favourites and a queue
-- Sort by year, title, artist or length, with a scrubber on long lists
+- Playlists, favourites and a queue. Songs in a playlist can be moved by dragging
+- Sort by year, title, artist, length or date added, with a scrubber on long lists
+- Lyrics from the song's tags, or from an `.lrc` or `.txt` file with the same name beside it. Timed lyrics follow the song; tap a line to go to it
+- Even volume: songs and albums play at about the same loudness
+- Equaliser with 8 bands and 5 presets
+- The player shows which device the sound comes out of. Tap it to pick another
+- Home Screen widget
+- CarPlay screens. They need a CarPlay entitlement from Apple, so they are only on in Simulator builds
 - Albums with several discs show where each one begins
 - Sleep timer
 - Reduced motion
@@ -87,7 +93,7 @@ Needs Xcode 26 and iOS 26. No dependencies.
    DEVELOPMENT_TEAM = XXXXXXXXXX
    ```
 
-3. Change the bundle identifier in `project.yml` and run [`xcodegen`](https://github.com/yonaskolb/XcodeGen).
+3. Change `CADENCE_ID` in `project.yml` and run [`xcodegen`](https://github.com/yonaskolb/XcodeGen).
 
 ## Licence
 

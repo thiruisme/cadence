@@ -8,10 +8,12 @@
 !/Signing/
 !/project.yml
 !/Cadence/
+!/Widget/
 !/Cadence.xcodeproj/
 
 /Signing/*
 !/Signing/Shared.xcconfig
+!/Signing/*.entitlements
 .DS_Store
 xcuserdata/
 *.xcuserstate

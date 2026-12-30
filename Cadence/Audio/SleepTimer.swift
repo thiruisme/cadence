@@ -9,6 +9,7 @@ final class SleepTimer {
     static let shared = SleepTimer()
     private(set) var ends: Date?                             // when it will be quiet
     private(set) var afterSong = false                       // or: with the end of this song
+    private(set) var length = 0.0                            // what was chosen, in seconds
     @ObservationIgnored private var task: Task<Void, Never>?
     private static let soft = 10.0                           // seconds to go down in
 
@@ -17,7 +18,7 @@ final class SleepTimer {
 
     func start(_ seconds: Double) {
         off()
-        ends = Date(timeIntervalSinceNow: seconds)
+        ends = Date(timeIntervalSinceNow: seconds); length = seconds
         task = Task {
             try? await Task.sleep(for: .seconds(max(0, seconds - Self.soft)), tolerance: .seconds(0.5), clock: .continuous)
             guard !Task.isCancelled else { return }

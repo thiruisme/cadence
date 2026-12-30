@@ -25,6 +25,7 @@ struct Track: Codable, Sendable, Identifiable {
     var artKey = ""              // songs that share a cover share this
     var mtime = 0.0
     var size: Int64 = 0
+    var added: Double?           // when it came into the library, in seconds since 1970
     var filedUnder: String?      // the album artist the scan gave it, where its tags name none
 
     var isFile: Bool { mediaID == 0 }
@@ -52,7 +53,7 @@ struct Track: Codable, Sendable, Identifiable {
     func looks(like o: Track) -> Bool {
         id == o.id && title == o.title && artist == o.artist && album == o.album && albumArtist == o.albumArtist && artKey == o.artKey && art == o.art
             && filedUnder == o.filedUnder && trackNo == o.trackNo && discNo == o.discNo && year == o.year && duration == o.duration && mediaURL == o.mediaURL
-            && mtime == o.mtime && size == o.size
+            && mtime == o.mtime && size == o.size && added == o.added
     }
 }
 
@@ -72,6 +73,7 @@ final class Node: @unchecked Sendable, Identifiable {
     var subtitle = ""
     var detail = ""
     var year = 0
+    var added = 0.0                      // when it came in; an album: the last of its songs
     var covers: [Track] = []             // a playlist: up to four songs of different albums, whose covers make up its own
     var children: [Node] = []
     weak var parent: Node?
@@ -89,7 +91,7 @@ final class Node: @unchecked Sendable, Identifiable {
     /// A song as it stands in a list.
     static func song(_ t: Track, _ subtitle: String) -> Node {
         let n = Node(.track, t.title, key: t.id, track: t)
-        n.year = t.year; n.subtitle = subtitle; n.detail = formatTime(t.duration)
+        n.year = t.year; n.added = t.added ?? 0; n.subtitle = subtitle; n.detail = formatTime(t.duration)
         return n
     }
 

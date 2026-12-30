@@ -10,7 +10,7 @@ enum Intents {
 }
 
 /// `what` with the player and its queue as it was left. It ends only when the sound runs: the phone may have started the app just for this.
-@MainActor private func ask(_ what: (Player) -> Void) async {
+@MainActor func ask(_ what: (Player) -> Void) async {
     let player = await Player.shared.ready()
     if player.hasQueue { what(player) }
     else if let all = Library.shared.root.child(key: "songs"), all.firstTrack != nil { player.playNode(all, shuffle: true) }          // nothing has ever been played: anything, then
@@ -22,20 +22,6 @@ struct PlayIntent: AudioPlaybackIntent {
     static let description = IntentDescription("Goes on with the music in Cadence.")
     static let openAppWhenRun = false
     @MainActor func perform() async throws -> some IntentResult { await ask { $0.resume() }; return .result() }
-}
-
-struct PlayPauseIntent: AudioPlaybackIntent {
-    static let title: LocalizedStringResource = "Play or Pause"
-    static let description = IntentDescription("Starts or pauses the music in Cadence.")
-    static let openAppWhenRun = false
-    @MainActor func perform() async throws -> some IntentResult { await ask { if $0.isOn { $0.pause() } else { $0.resume() } }; return .result() }
-}
-
-struct NextSongIntent: AudioPlaybackIntent {
-    static let title: LocalizedStringResource = "Next Song"
-    static let description = IntentDescription("Skips to the next song in Cadence.")
-    static let openAppWhenRun = false
-    @MainActor func perform() async throws -> some IntentResult { await ask { $0.step(1); $0.resume() }; return .result() }
 }
 
 struct PreviousSongIntent: AudioPlaybackIntent {

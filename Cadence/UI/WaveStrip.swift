@@ -7,7 +7,7 @@
 // it is moving it runs on a little and comes to a stop by itself; a finger catches it at any moment.
 // The needle stays where it was, and the song may leave the edge. If it is far out for a second, both drift
 // to the middle, where there is room either way. Let go, they return to their place.
-// When the song rests the needle becomes a play sign; pulled by hand, it is a needle again.
+// When the song rests the needle becomes a play sign in the middle; where the song is, its two inks tell. Pulled by hand, it is a needle again.
 // The strip is two copies of one shape, each behind its own half of a window, so moving it costs nothing.
 
 import SwiftUI
@@ -231,7 +231,7 @@ final class WaveView: UIView {
         windows[1].frame = CGRect(x: line, y: top, width: max(0, bounds.width - line), height: tall + mirror)
         strips[0].position = CGPoint(x: at - gone, y: 0)
         strips[1].position = CGPoint(x: at - gone - line, y: 0)
-        needle.position = CGPoint(x: max(resting ? 17 + 16 : 1.5, line) - mid, y: 0)       // the sign is wide: at the beginning it stands a little further in
+        needle.position = CGPoint(x: resting ? 0 : max(1.5, line) - mid, y: 0)       // the sign stands in the middle, wherever the song is
         CATransaction.commit()
     }
 

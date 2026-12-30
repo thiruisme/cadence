@@ -35,14 +35,6 @@ struct Look: Equatable, Sendable {
     }
 }
 
-extension RGB {
-    private static func lin(_ v: Double) -> Double { v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
-    var light: Double { 0.2126 * Self.lin(r) + 0.7152 * Self.lin(g) + 0.0722 * Self.lin(b) }
-    func contrast(_ o: RGB) -> Double { let a = light, b = o.light; return (max(a, b) + 0.05) / (min(a, b) + 0.05) }
-    /// As light in this display's own, wider colours.
-    var linear: SIMD4<Float> { SIMD4(Float(Self.lin(r)), Float(Self.lin(g)), Float(Self.lin(b)), 1) }
-}
-
 /// A pattern standing still, drawn by the same code as the player's.
 struct PatternView: View {
     let look: Look
@@ -70,13 +62,4 @@ struct Inked<Content: View>: View {
                 if kept == nil, track != nil { found = (key, await ArtStore.shared.palette(track)) }
             }
     }
-}
-
-extension Font {
-    /// What goes with a name: written as one writes, light against the weight of the poster letters.
-    static func note(_ size: CGFloat = 16, _ weight: Font.Weight = .medium) -> Font { .system(size: size, weight: weight) }
-    /// Tall narrow letters, for numbers and rows.
-    static func tall(_ size: CGFloat) -> Font { .system(size: size, weight: .black).width(.compressed) }
-    /// The same for a name, which may be in writing that has a face of its own. Those are broad, and are set smaller.
-    static func tall(_ size: CGFloat, for name: String) -> Font { PosterType.face(name, size * 0.8).map { Font($0) } ?? .tall(size) }
 }

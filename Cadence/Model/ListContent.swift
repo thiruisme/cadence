@@ -13,7 +13,7 @@ enum ViewMode: Int, CaseIterable, Sendable {
 
 struct ViewSetting: Equatable, Sendable {
     var mode = ViewMode.list
-    var sort = 0                 // 0 the list's own order, 1 title, 2 artist, 3 album, 4 year, 5 track number, 6 length
+    var sort = 0                 // 0 the list's own order, 1 title, 2 artist, 3 album, 4 year, 5 track number, 6 length, 7 when it was added, newest first
     var reverse = false
 }
 
@@ -25,7 +25,7 @@ final class ViewSettings {
     /// An artist's page is the page of all albums with only theirs on it: same size, same order. What differs is that its own
     /// order (0) is by year where that of all albums is by title, so by title is 1 there.
     func get(_ viewKey: String) -> ViewSetting {
-        if viewKey == "artist" { var s = get("albums"); if s.sort != 4 { s.sort = 1 }; return s }
+        if viewKey == "artist" { var s = get("albums"); if s.sort != 4, s.sort != 7 { s.sort = 1 }; return s }
         let v = stored[viewKey]
         var s = ViewSetting()
         s.mode = viewKey == "album" ? .compact : (viewKey == "albums" ? .grid2 : .list)
@@ -51,12 +51,12 @@ final class ViewSettings {
         switch node.viewKey {
         case "folders": node.holdsSongs ? [(0, "File"), (1, "Title"), (5, "Number")] : [(0, "Name")]
         case "artists": [(0, "Name")]
-        case "artist": [(4, "Year"), (1, "Title")]
+        case "artist": [(4, "Year"), (1, "Title"), (7, "Added")]
         case "album": [(0, "Number"), (1, "Title"), (6, "Length")]
-        case "albums": [(4, "Year"), (0, "Title"), (2, "Artist")]
-        case "songs": [(0, "Title"), (2, "Artist"), (3, "Album"), (6, "Length")]
+        case "albums": [(4, "Year"), (7, "Added"), (0, "Title"), (2, "Artist")]
+        case "songs": [(0, "Title"), (2, "Artist"), (3, "Album"), (6, "Length"), (7, "Added")]
         case "playlists": [(0, "Name")]
-        case "playlist": [(0, "Added"), (1, "Title"), (2, "Artist"), (3, "Album"), (6, "Length")]
+        case "playlist": [(0, "My order"), (1, "Title"), (2, "Artist"), (3, "Album"), (6, "Length")]
         default: []
         }
     }
@@ -115,13 +115,16 @@ struct ListContent: Sendable {
         c.numbered = node.viewKey == "album" && sort == 0
         if c.numbered { c.discs = DiscRun.runs(c.items) }
         let vk = node.viewKey
-        // What the order groups by: 0 nothing, 1 title, 2 artist, 3 album, 4 year, 5 file or folder name, 6 length.
+        // What the order groups by: 0 nothing, 1 title, 2 artist, 3 album, 4 year, 5 file or folder name, 6 length, 7 when it was added.
         var kind = 0
+        let periods = Periods()
+        func code(_ x: Node, _ kind: Int) -> String { kind == 7 ? periods.name(x.added) : Self.code(x, kind) }
         if (1...4).contains(sort) { kind = sort }
-        else if sort == 6 { kind = 6 }
+        else if sort >= 6 { kind = sort }
         else if sort == 0 { kind = ["artists", "albums", "songs", "playlists"].contains(vk) ? 1 : (vk == "artist" ? 4 : (vk == "folders" ? 5 : 0)) }
-        if kind == 4 {                                           // whatever has no year goes last, in either direction
-            let known = c.items.filter { $0.year > 0 }, unknown = c.items.filter { $0.year <= 0 }
+        if kind == 4 || kind == 7 {                              // whatever has no year or day goes last, in either direction
+            func dated(_ n: Node) -> Bool { kind == 4 ? n.year > 0 : n.added > 0 }
+            let known = c.items.filter(dated), unknown = c.items.filter { !dated($0) }
             if !known.isEmpty && !unknown.isEmpty { c.items = known + unknown }
         }
 
@@ -146,14 +149,14 @@ struct ListContent: Sendable {
         if together && !firsts.isEmpty {
             // In a grid only the years, which are announced, start a row of their own. Letters run on: a row counts
             // as the first letter that begins in it, and one that begins later in the same row has no place in the index.
-            let runsOn = kind != 4 && cols > 1
+            let runsOn = kind != 4 && kind != 7 && cols > 1
             for (s, first) in firsts.enumerated() {
                 if runsOn, s > 0, first % cols != 0, firsts[s - 1] / cols == first / cols || firsts[s - 1] > first / cols * cols { continue }
                 let end = s + 1 < firsts.count ? firsts[s + 1] : c.items.count
                 let sample = c.items[first]
                 let word = word(sample)
                 let code = codes[s]
-                let title = kind == 4 ? (code.isEmpty ? "Unknown year" : code) : code
+                let title = code.isEmpty ? (kind == 4 ? "No year" : "No date") : code
                 c.sections.append(ListSection(id: s, title: title, tail: plural(end - first, word), rows: runsOn ? [] : rows(first, end)))
             }
             if runsOn {
@@ -162,7 +165,7 @@ struct ListContent: Sendable {
                     ListSection(id: x.id, title: x.title, tail: x.tail, rows: rows(starts[i], i + 1 < starts.count ? starts[i + 1] : c.items.count))
                 }
             }
-            c.dividers = kind == 4 && !(firsts.count == 1 && codes[0].isEmpty)      // nothing has a year: dividers would say nothing
+            c.dividers = kind == 7 ? firsts.count > 1 : kind == 4 && !(firsts.count == 1 && codes[0].isEmpty)      // nothing has a year: dividers would say nothing
         } else {
             c.sections = [ListSection(id: 0, title: "", tail: "", rows: rows(0, c.items.count))]
         }
@@ -176,7 +179,7 @@ struct ListContent: Sendable {
                 c.marks = runs.enumerated().map { i, r in
                     let n = (i + 1 < runs.count ? runs[i + 1].first : c.items.count) - r.first, x = c.items[r.first]
                     let word = word(x)
-                    return ListMark(label: r.code.isEmpty ? "?" : r.code, title: r.code.isEmpty ? "No year" : (kind == 6 ? "\(r.code) min" : r.code), tail: plural(n, word), first: r.first)
+                    return ListMark(label: r.code.isEmpty ? "?" : r.code, title: r.code.isEmpty ? (kind == 7 ? "No date" : "No year") : (kind == 6 ? "\(r.code) min" : r.code), tail: plural(n, word), first: r.first)
                 }
             }
         }
@@ -211,14 +214,32 @@ struct ListContent: Sendable {
             case 3: (first, second, third) = (places(x.map { $0.track?.album ?? "" }), places(x.map { $0.track?.groupArtist ?? "" }), x.map(number))         // an album's songs as the album has them
             case 4: (first, second, third) = (x.map { reverse ? -$0.year : $0.year }, none, none)                      // newest first still reads A-Z within a year
             case 5: (first, second, third) = (x.map(number), none, none)
+            case 7:                                              // newest first; what came in on one day stands together by album, the last album first
+                let day = x.map { Int(($0.added + Double(TimeZone.current.secondsFromGMT())) / 86400) }
+                let album = x.map { $0.track.map { $0.groupArtist + "\u{1f}" + $0.albumName } ?? $0.key }
+                var last: [String: Double] = [:]
+                for i in x.indices { last["\(day[i])" + album[i], default: 0] = max(last["\(day[i])" + album[i], default: 0], x[i].added) }
+                (first, second, third) = (x.indices.map { i in let t = Int(last["\(day[i])" + album[i]]!); return reverse ? t : -t }, places(album), x.map(number))
             case 6: (first, second, third) = (x.map { Int(($0.track?.duration ?? 0) * 1000) }, none, none)
             default: (first, second, third) = (none, none, none)
             }
             return x.indices.sorted { (first[$0], second[$0], third[$0], title[$0], $0) < (first[$1], second[$1], third[$1], title[$1], $1) }.map { x[$0] }
         }
         var groups = ordered(src.filter { $0.kind != .track }), tracks = ordered(src.filter { $0.kind == .track })      // folders stay above songs whatever the order
-        if reverse && by != 4 { groups.reverse(); tracks.reverse() }
+        if reverse && by != 4 && by != 7 { groups.reverse(); tracks.reverse() }
         return groups + tracks
+    }
+
+    /// When something was added, in one word: the month, for the last twelve of them, and before that the year.
+    private struct Periods {
+        private static let months = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"]
+        private let calendar = Calendar(identifier: .gregorian), now: Int
+        init() { let c = calendar.dateComponents([.year, .month], from: .now); now = c.year! * 12 + c.month! - 1 }
+        func name(_ t: Double) -> String {
+            guard t > 0 else { return "" }
+            let c = calendar.dateComponents([.year, .month], from: Date(timeIntervalSince1970: t)), m = c.year! * 12 + c.month! - 1
+            return now - m < 12 ? Self.months[c.month! - 1] : String(c.year!)
+        }
     }
 
     /// The place of each of these names among all of them. Comparing names is slow, so it is done once for every different one, and not at every step of a sort.

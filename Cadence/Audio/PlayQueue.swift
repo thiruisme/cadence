@@ -28,6 +28,10 @@ struct PlayQueue: Sendable {
     /// And what comes round again after that, if the whole queue repeats.
     var again: ArraySlice<Int> { order.isEmpty ? [] : order[...pos] }
 
+    /// The song that is playing, and the one after it, were put in by hand and are none of the list's.
+    var isHand: Bool { order.indices.contains(pos) && order[pos] >= own }
+    var nextIsHand: Bool { order.indices.contains(pos + 1) && order[pos + 1] >= own }
+
     private func waiting(_ p: Place) -> [Int] { hand.isEmpty ? [] : coming.filter { hand[$0] == p } }
 
     // ---------- Starting ----------

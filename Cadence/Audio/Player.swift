@@ -46,7 +46,10 @@ final class Player {
     @ObservationIgnored private var armed: Armed?                         // the next song, with its moment to start
     @ObservationIgnored private var flowing = false                       // a song has just run out, and the next is to be taken over as it is
     /// How loud, for going to sleep softly; 1 otherwise.
-    @ObservationIgnored var level: Float = 1 { didSet { if level != oldValue { av.volume = level; armed?.player.volume = level } } }
+    @ObservationIgnored var level: Float = 1 { didSet { if level != oldValue { volume() } } }
+    // What even volume and the equaliser do to the songs that are open (see Tone).
+    @ObservationIgnored private var evened: Float = 0                      // decibels, of the sounding one
+    @ObservationIgnored private var taps = NSMapTable<AVPlayerItem, ToneTap>.weakToStrongObjects()
     @ObservationIgnored private var playingURL: URL?
     @ObservationIgnored private var loadSerial = 0
     @ObservationIgnored private var awaitingPlayer = false                // the song's file is being opened; `av` is still the last song's
@@ -269,7 +272,72 @@ final class Player {
             for u in urls where warm[u] == nil && armed?.url != u {
                 let made = await Task.detached(priority: .userInitiated) { Handed(Self.makePlayer(u)) }.value
                 guard queueSerial == serial else { return }              // the song or the queue has changed again: that change opens its own
-                if u != playingURL, armed?.url != u { warm[u] = made.player }
+                if u != playingURL, armed?.url != u { warm[u] = made.player; if Equaliser.shared.inUse != nil { tone(made.player, 0) } }
+            }
+        }
+    }
+
+    // ---------- Even volume, equaliser ----------
+
+    /// The album that is being played from front to back, whose songs keep the difference between them.
+    private func album(peek: Bool = false) -> [Track]? {
+        guard !shuffle, let c = context, c.kind == .album, !(peek ? q.nextIsHand : q.isHand) else { return nil }
+        return c.directTracks
+    }
+
+    /// How a player is to sound. Its sound is only taken in hand (`ToneTap`) when it has to be; to be turned down is something it can do itself.
+    private func tone(_ p: AVPlayer, _ d: Float) {
+        guard let item = p.currentItem else { return }
+        let bands = Equaliser.shared.inUse, tap = taps.object(forKey: item)
+        if let tap, item.audioMix != nil {
+            if bands == nil, d <= 0 { taps.removeObject(forKey: item); item.audioMix = nil } else { tap.set(bands, gain: pow(10, d / 20)); p.volume = level; return }
+        }
+        p.volume = level * pow(10, min(0, d) / 20)
+        guard bands != nil || d > 0 else { taps.removeObject(forKey: item); return }
+        let tap2 = tap ?? ToneTap()
+        tap2.set(bands, gain: pow(10, d / 20))
+        guard tap == nil else { return }                      // it is on its way
+        taps.setObject(tap2, forKey: item)
+        Task {
+            guard let track = try? await item.asset.loadTracks(withMediaType: .audio).first, taps.object(forKey: item) === tap2 else { return }
+            item.audioMix = ToneTap.mix(for: track, tap2)
+            if item.audioMix == nil { taps.removeObject(forKey: item) } else { volume() }
+        }
+    }
+    private func volume() {
+        for (p, d) in [(av, evened)] + (armed.map { [($0.player, $0.evened)] } ?? []) {
+            p.volume = p.currentItem?.audioMix != nil ? level : level * pow(10, min(0, d) / 20)
+        }
+    }
+    /// Something has been set differently: every song that is open is to sound that way at once.
+    func retune(measuring: Bool = false) {
+        guard let t = current else { return }
+        evened = EvenVolume.shared.change(t, album: album()) ?? evened
+        if !EvenVolume.shared.on { evened = 0 }
+        tone(av, evened)
+        if let a = armed { if let n = peekTrack(1) { a.evened = EvenVolume.shared.change(n, album: album(peek: true)) ?? evened }; tone(a.player, a.evened) }
+        for p in warm.values { tone(p, 0) }
+        if measuring { measure() }
+    }
+    /// The songs that come next are measured before they are needed; this one, if it never was, now.
+    private func measure() {
+        guard EvenVolume.shared.on, let t = current else { return }
+        var all = [t]
+        for x in [peekTrack(1), peekTrack(-1), peekTrack(2)].compactMap({ $0 }) + (album() ?? []) where !all.contains(x) { all.append(x) }
+        EvenVolume.shared.ready(all) { [weak self] done in
+            guard let self, done == current, let d = EvenVolume.shared.change(done, album: nil) else { return }
+            ease(to: d)
+        }
+    }
+    /// The song is sounding already: its new loudness comes in over half a second.
+    private func ease(to d: Float) {
+        let from = evened, serial = loadSerial
+        Task {
+            for i in 1...20 {
+                guard loadSerial == serial else { return }
+                evened = from + (d - from) * Float(i) / 20
+                tone(av, evened)
+                try? await Task.sleep(for: .milliseconds(25))
             }
         }
     }
@@ -310,6 +378,7 @@ final class Player {
         let url: URL, player: AVPlayer
         private let lock = NSLock()
         private var off = false, at: CMTime?
+        @MainActor var evened: Float = 0
         init(_ u: URL, _ p: AVPlayer) { url = u; player = p }
 
         /// Have it ready to sound from its first sample, and start it when `item` has come to its end.
@@ -342,8 +411,10 @@ final class Player {
               av.rate == 1, let item = av.currentItem, let next = peekTrack(1)?.url, next != playingURL,
               let p = warm[next], p.currentItem?.status == .readyToPlay else { clock.again(); return }
         warm[next] = nil
-        p.isMuted = Trial.on; p.volume = level
+        p.isMuted = Trial.on
         let a = Armed(next, p)
+        if let t = peekTrack(1) { a.evened = EvenVolume.shared.change(t, album: album(peek: true)) ?? evened }
+        tone(p, a.evened)
         armed = a
         a.follow(item)
     }
@@ -374,6 +445,7 @@ final class Player {
         itemDuration = nil
         if let running, let since, running.url == url {      // it sounds already
             take(running.player, for: url)
+            evened = running.evened
             pendingTime = nil
             begin(track, url, since: since)
             return
@@ -435,7 +507,10 @@ final class Player {
                 else if status == .readyToPlay { Player.shared.ready(track) }
             }
         }
-        av.isMuted = Trial.on; av.volume = level
+        av.isMuted = Trial.on
+        if since == nil { evened = EvenVolume.shared.change(track, album: album()) ?? evened }          // not measured yet: like the last one, until it is
+        tone(av, evened)
+        measure()
         guard since == nil else { armSaveTimer(); return }
         // Always placed: a player that was waiting may have been left anywhere.
         av.seek(to: CMTime(seconds: start, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { _ in
@@ -705,6 +780,7 @@ final class Player {
     }
 
     private func updateNowPlaying(full: Bool) {
+        Glancer.shared.tell()
         let center = MPNowPlayingInfoCenter.default()
         guard let t = current else { center.nowPlayingInfo = nil; return }
         var info: [String: Any] = full ? [:] : (center.nowPlayingInfo ?? [:])
@@ -824,3 +900,17 @@ private struct Handed: @unchecked Sendable {
     let player: AVPlayer
     init(_ p: AVPlayer) { player = p }
 }
+
+#if TRIALS
+extension Player {
+    /// `-ending`: jumps to four seconds before the end and writes down, four times a second, what sounds and how loud it is to be.
+    func trialEnding() async {
+        try? await Task.sleep(for: .seconds(4))
+        seek(to: duration - 4)
+        for _ in 0..<28 {
+            try? await Task.sleep(for: .milliseconds(250))
+            log.info("ending \(self.current?.title ?? "-", privacy: .public) \(self.av.currentTime().seconds, format: .fixed(precision: 2)) shown \(self.time, format: .fixed(precision: 2)) even \(self.evened) volume \(self.av.volume) mix \(self.av.currentItem?.audioMix != nil) rate \(self.av.rate) next \(self.armed?.evened ?? 99)")
+        }
+    }
+}
+#endif

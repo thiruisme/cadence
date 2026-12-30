@@ -11,20 +11,35 @@ settings:
   base:
     SWIFT_VERSION: "6.0"
     CODE_SIGN_STYLE: Automatic
-    MARKETING_VERSION: "1.1"
-    CURRENT_PROJECT_VERSION: "3"
+    CADENCE_ID: com.pocket.cadence.phone          # the bundle identifier; the widget's and the group both belong to follow it
+    MARKETING_VERSION: "1.2"
+    CURRENT_PROJECT_VERSION: "4"
 targets:
   Cadence:
     type: application
     platform: iOS
     sources: [Cadence]
+    dependencies:
+      - target: CadenceWidget
+    entitlements:
+      path: Signing/Cadence.entitlements
+      properties:
+        com.apple.security.application-groups: ["group.$(CADENCE_ID)"]
     info:
       path: Cadence/Info.plist
       properties:
         CFBundleDisplayName: Cadence
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CadenceGroup: group.$(CADENCE_ID)
         UIAppFonts: [Coiny-Regular.ttf, Oi-Regular.ttf, MochiyPopPOne-Regular.ttf]
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+          UISceneConfigurations:
+            CPTemplateApplicationSceneSessionRoleApplication:
+              - UISceneConfigurationName: Car
+                UISceneClassName: CPTemplateApplicationScene
+                UISceneDelegateClassName: $(PRODUCT_MODULE_NAME).CarScene
         UILaunchScreen:
           UIColorName: ""
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
@@ -38,8 +53,33 @@ targets:
         NSAppleMusicUsageDescription: "Cadence plays the songs in your Music library. If you sign in to ListenBrainz, the names of the songs you hear are sent there."
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.pocket.cadence.phone
+        PRODUCT_BUNDLE_IDENTIFIER: $(CADENCE_ID)
+        # CarPlay: Apple gives this to a paid account on request. Until then only the Simulator has it.
+        "CODE_SIGN_ENTITLEMENTS[sdk=iphonesimulator*]": Signing/Simulator.entitlements
         TARGETED_DEVICE_FAMILY: "1,2"
         MTL_FAST_MATH: YES
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS: YES
+  CadenceWidget:
+    type: app-extension
+    platform: iOS
+    sources: [Widget, Cadence/Intents/Buttons.swift, Cadence/Intents/Glance.swift, Cadence/Design/Inks.swift, Cadence/Design/PosterType.swift]
+    entitlements:
+      path: Signing/Widget.entitlements
+      properties:
+        com.apple.security.application-groups: ["group.$(CADENCE_ID)"]
+    info:
+      path: Widget/Info.plist
+      properties:
+        CFBundleDisplayName: Cadence
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CadenceGroup: group.$(CADENCE_ID)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(CADENCE_ID).widget
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) WIDGET
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SKIP_INSTALL: YES

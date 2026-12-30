@@ -18,6 +18,10 @@ struct RootView: View {
         .modifier(PhoneClock())
         .onChange(of: library.generation, initial: true) { app.restoreOnce() }
         .background(ChangeWatcher())
+        .onOpenURL { url in                              // the widget
+            guard url.scheme == "cadence" else { return }
+            Task { await library.waitUntilLoaded(); if !app.playerOpen { app.openPlayer() } }
+        }
         .fileImporter(isPresented: $arriving.picking, allowedContentTypes: [.audio, .folder], allowsMultipleSelection: true) { picked in
             if let urls = try? picked.get(), !urls.isEmpty { arriving.take(urls) }
         }

@@ -87,6 +87,17 @@ final class Playlists {
         guard let i = all.firstIndex(where: { $0.id == id }) else { return }
         change { all[i].songs.removeAll { $0.id == song } }
     }
+    /// These songs of it in this order. What it holds besides, whose file is not there now, keeps its place.
+    func arrange(_ order: [String], in id: String) {
+        guard let i = all.firstIndex(where: { $0.id == id }) else { return }
+        var songs = all[i].songs, seen = Set<String>()
+        let shown = Set(order), places = songs.indices.filter { shown.contains(songs[$0].id) && seen.insert(songs[$0].id).inserted }
+        let known = Dictionary(songs.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }), new = order.compactMap { known[$0] }
+        guard new.count == places.count else { return }                    // it has changed meanwhile
+        for (p, s) in zip(places, new) { songs[p] = s }
+        guard songs.map(\.id) != all[i].songs.map(\.id) else { return }
+        change { all[i].songs = songs }
+    }
     func isFavourite(_ t: Track) -> Bool { loved.contains(t.id) }
     /// The newest stands first.
     func favourite(_ t: Track, _ on: Bool) {

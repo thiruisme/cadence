@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		010CCBF5D16A59A832315CD1 /* Inks.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF859C26C6D5F89CD9FBDAC3 /* Inks.swift */; };
 		03020ECEAE6CDC0C39D39979 /* Search.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3FCE83382CCA805EBDD07429 /* Search.swift */; };
 		030CB95F377EE80F81927801 /* CoverTile.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1CD840A36B55B471B486D90 /* CoverTile.swift */; };
 		06B39C980E7A573292F68D04 /* Score.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0813C76A408C654AD3305346 /* Score.swift */; };
@@ -14,8 +15,10 @@
 		0B04CE3D888E341E54A7D8E0 /* Motion.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2733BBEFF6F72E93ECC5B57 /* Motion.swift */; };
 		11144F350AA418EBECCCB8D5 /* WidePages.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC13C58144CCEFB710857DE4 /* WidePages.swift */; };
 		11E309DDD396F91E3143C472 /* ListenBrainzPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 26A371F8283F63CC7206B98F /* ListenBrainzPanel.swift */; };
+		17980E47681D905DCCBBDCA2 /* Output.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28E99AD6C728CD8E8C8717F3 /* Output.swift */; };
 		17DF0F3ED498E61308CEA186 /* Import.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC8E745836F3D43471F67B2F /* Import.swift */; };
 		18894F2D4C397EF026BAE74B /* Player.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8CB4A5C74A0FA9FFE69E8DFB /* Player.swift */; };
+		1B40377318F3374C0F820ED9 /* Car.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37BBF7F142CCA778F39112F8 /* Car.swift */; };
 		1F361117E25652DAD1ACE98C /* PlayingMark.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5AE32BEE3AB7AD2C48E1233C /* PlayingMark.swift */; };
 		2C4828F10E3E43F13C14BA72 /* Sleeve.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0C8716B84DC66C315CDE1FA /* Sleeve.swift */; };
 		30F5E88977EDB0EFA92EF2A9 /* Tally.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D3FBDE868BE34EB3F8A76EC /* Tally.swift */; };
@@ -30,41 +33,80 @@
 		4B5925214B57CA7732864024 /* TypeArt.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F64AC5EE4765CB1F51A7086 /* TypeArt.swift */; };
 		4BB2C8DAB333F51F67F4FD40 /* Artwork.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38DC413D5C9B1132930800DB /* Artwork.swift */; };
 		4CB866D3BC447846AFA315E2 /* ListContent.swift in Sources */ = {isa = PBXBuildFile; fileRef = AEC6C3875A724BA9DCF3C884 /* ListContent.swift */; };
+		4FB1322620CC6D38180E1B8B /* CadenceWidget.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 313D3F63F00FF93FC60E0B87 /* CadenceWidget.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		5186EC7F8ED298BB27E18BED /* Thrift.swift in Sources */ = {isa = PBXBuildFile; fileRef = 15DCB7A9330EE8C26051BE04 /* Thrift.swift */; };
 		56CE6FAADB3BDE5A60CE5CD6 /* Haptics.swift in Sources */ = {isa = PBXBuildFile; fileRef = C83351C3425F956459739AF1 /* Haptics.swift */; };
 		573D514E5327F951E33613D3 /* PlayerScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3CADC0216967A7A78AE1D726 /* PlayerScreen.swift */; };
 		60522442802C4C309BE6D5CB /* OFL-coiny.txt in Resources */ = {isa = PBXBuildFile; fileRef = 88A8F9F738F469618B7B3C04 /* OFL-coiny.txt */; };
 		682EA4CAE308805FB210007B /* Swipes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 25E190D76AEA0555B055DC27 /* Swipes.swift */; };
+		68ABFDEC656BF103E0016ADD /* Glancer.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7782C434C62CB2452140F1C /* Glancer.swift */; };
 		71D3B6D3FA792A0F02A085F7 /* Panel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 69E779BFCB752A940767FE6F /* Panel.swift */; };
 		75490F6C991919BABACB6ED8 /* ListenBrainz.swift in Sources */ = {isa = PBXBuildFile; fileRef = 67A76C1D7C08F9FFE0863EE1 /* ListenBrainz.swift */; };
 		76AD3ECE9AAAAAECDCDD37B2 /* Discs.swift in Sources */ = {isa = PBXBuildFile; fileRef = 251DB4D5CDBAE7E23231CA2C /* Discs.swift */; };
 		76BD02FBCE9CD15B1BF84EE3 /* MochiyPopPOne-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = C4FB81940008D7A894871953 /* MochiyPopPOne-Regular.ttf */; };
+		78DBF70E998068DC6EB63EDB /* Inks.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF859C26C6D5F89CD9FBDAC3 /* Inks.swift */; };
 		79506183BED14881EBF0643F /* PrivacyPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E3E81637847F09C8F8346F0 /* PrivacyPanel.swift */; };
 		7D0DC605159AF17D480FD8CD /* SongMap.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E00F2F601B2CC09F2476841 /* SongMap.swift */; };
 		7EB8B3DFB7634A090BA8D066 /* MorePanels.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0371CC83C6E6F602BAC826B /* MorePanels.swift */; };
 		8006F55E629A70E7ED335961 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 40FEC6F1B63663537E6E73B3 /* Assets.xcassets */; };
 		804E59F6FA807D940F8CC038 /* NodeListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C302CDCD7F2ED03A5ACDB9DF /* NodeListView.swift */; };
+		83DFA00547668424683DFA4B /* CadenceWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 56DACBEDC182610F4969F0B2 /* CadenceWidget.swift */; };
 		88A1247EE30EBA42E79F9B79 /* Waveform.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0ED9FB7FAF51BF8F71F73302 /* Waveform.swift */; };
 		9221D8477E300423D3DD687B /* OFL-oi.txt in Resources */ = {isa = PBXBuildFile; fileRef = 0543E58F8D3161F1362D3FD1 /* OFL-oi.txt */; };
 		93A4960EA51CF332662E5C8B /* Look.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4FE154B92EEA49DA2C42DFD /* Look.swift */; };
+		9705900AFBA2CADD1ACA8BDC /* Glance.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD0A82494E5375B88B5F43B1 /* Glance.swift */; };
 		A4717C5829769CE1C96D4155 /* StagePlan.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D573950117D8B666EEC7209 /* StagePlan.swift */; };
+		A5BDD3D92150AA4DB0743CCF /* Buttons.swift in Sources */ = {isa = PBXBuildFile; fileRef = C031E3B559B56005593CEABE /* Buttons.swift */; };
 		A926F332ED73E88860591890 /* StageView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2BFBB9B193FD6E3FCEBBF76 /* StageView.swift */; };
+		A94933D3858D00A1C9BA5CEE /* Arrange.swift in Sources */ = {isa = PBXBuildFile; fileRef = D91020F44896374EE5B86D38 /* Arrange.swift */; };
 		B18A2810AA5DC76C580DDEBD /* Coiny-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 3407332C033733369E82FC7F /* Coiny-Regular.ttf */; };
 		B74FFAA759C388195F6AFA47 /* StageRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 418A7921E3EA611EF8D696C7 /* StageRenderer.swift */; };
 		BD432989DE5E365B4008D5C7 /* Stage.metal in Sources */ = {isa = PBXBuildFile; fileRef = 240B9EB42F73258C6641D856 /* Stage.metal */; };
 		BE72A047094E0C86153AC790 /* SettingsPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8C670ADCD756E89612F67B41 /* SettingsPage.swift */; };
+		BF7EED6D49F306443E2239D9 /* EqualiserPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 490F5327B15E56AD5DDBA12C /* EqualiserPanel.swift */; };
+		C27093D199C26A59091F5A8E /* LyricsPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 354A5016D9CADE328F54ABEF /* LyricsPage.swift */; };
 		C60F5571C2CDD5B70F74CAD3 /* PosterType.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A7A1D7625CA125A8D0EA58A /* PosterType.swift */; };
+		C71BAF33FE3B84A98AC38839 /* IconPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C28B7CF3FA04FD8644301A7 /* IconPicker.swift */; };
 		CC1FD3F92250C87270B7D4A6 /* OFL-mochiypoppone.txt in Resources */ = {isa = PBXBuildFile; fileRef = 6F70F1080493ECCBA6FA7B51 /* OFL-mochiypoppone.txt */; };
 		D291BC57B04D1B0AAAF65351 /* Flight.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8E20D6E779A5A88781CE309 /* Flight.swift */; };
 		D5D0FC3CE5880EE87090040E /* QueuePage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D30B16BCEF97B5677E8D759 /* QueuePage.swift */; };
+		D8E21817D17C45118F2EE822 /* Glance.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD0A82494E5375B88B5F43B1 /* Glance.swift */; };
 		DD2DDD3993E316C3B7016D3D /* Controls.swift in Sources */ = {isa = PBXBuildFile; fileRef = D9EDAB3010580711F7A9CC56 /* Controls.swift */; };
+		E722848DEEDF9033E5630793 /* Buttons.swift in Sources */ = {isa = PBXBuildFile; fileRef = C031E3B559B56005593CEABE /* Buttons.swift */; };
+		EB18375160997087611F7353 /* PosterType.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A7A1D7625CA125A8D0EA58A /* PosterType.swift */; };
 		EB586159A8032A16246604CC /* Intents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1BAA8C39F1CA3F0E810C4CD2 /* Intents.swift */; };
+		EC55AB9ED339DF81BAD5697D /* Tone.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33C5931B74A54D995BAA373A /* Tone.swift */; };
 		ECD014521C3ACF2A1BA00695 /* SearchPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 61B120FBD9648600F1D1116E /* SearchPage.swift */; };
 		F2D0E1E439AD5F93EFE3ADF8 /* Track.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D82FA0F1BA6E4FD67293776 /* Track.swift */; };
 		F30708A7F6214D689961C221 /* Wardrobe.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5FB6EAE2353DCB82C5DE10F1 /* Wardrobe.swift */; };
 		F5B30AF5E8A7B82702C1171F /* Scrobble.swift in Sources */ = {isa = PBXBuildFile; fileRef = 236EFFA1A5890883854B97CF /* Scrobble.swift */; };
+		FDA2B0C207BB5E22F594B91E /* Lyrics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 18918F8419F198E247AD1EC9 /* Lyrics.swift */; };
 		FF0EBBE084728264D20E05FD /* WaveStrip.swift in Sources */ = {isa = PBXBuildFile; fileRef = CED2B91ADFB3F3A458126C5E /* WaveStrip.swift */; };
 /* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		D3D1F64DA6A9A16C3616CA9A /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 9FA114BF81E88A4D01B65D31 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 35B32498DC1FC429EF33A3A0;
+			remoteInfo = CadenceWidget;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		D57FF7F6BEE70DC10BCD928E /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				4FB1322620CC6D38180E1B8B /* CadenceWidget.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		0543E58F8D3161F1362D3FD1 /* OFL-oi.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "OFL-oi.txt"; sourceTree = "<group>"; };
@@ -73,6 +115,7 @@
 		0ED9FB7FAF51BF8F71F73302 /* Waveform.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Waveform.swift; sourceTree = "<group>"; };
 		0F64AC5EE4765CB1F51A7086 /* TypeArt.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TypeArt.swift; sourceTree = "<group>"; };
 		15DCB7A9330EE8C26051BE04 /* Thrift.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Thrift.swift; sourceTree = "<group>"; };
+		18918F8419F198E247AD1EC9 /* Lyrics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Lyrics.swift; sourceTree = "<group>"; };
 		196DA7762C97B261A596FF84 /* Library.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Library.swift; sourceTree = "<group>"; };
 		1BAA8C39F1CA3F0E810C4CD2 /* Intents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Intents.swift; sourceTree = "<group>"; };
 		236EFFA1A5890883854B97CF /* Scrobble.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Scrobble.swift; sourceTree = "<group>"; };
@@ -81,8 +124,13 @@
 		25E190D76AEA0555B055DC27 /* Swipes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Swipes.swift; sourceTree = "<group>"; };
 		26A371F8283F63CC7206B98F /* ListenBrainzPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ListenBrainzPanel.swift; sourceTree = "<group>"; };
 		2747B5C0BD75EFECA1D2569B /* Cadence.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Cadence.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		28E99AD6C728CD8E8C8717F3 /* Output.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Output.swift; sourceTree = "<group>"; };
 		2E00F2F601B2CC09F2476841 /* SongMap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SongMap.swift; sourceTree = "<group>"; };
+		313D3F63F00FF93FC60E0B87 /* CadenceWidget.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = CadenceWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		33C5931B74A54D995BAA373A /* Tone.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tone.swift; sourceTree = "<group>"; };
 		3407332C033733369E82FC7F /* Coiny-Regular.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "Coiny-Regular.ttf"; sourceTree = "<group>"; };
+		354A5016D9CADE328F54ABEF /* LyricsPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LyricsPage.swift; sourceTree = "<group>"; };
+		37BBF7F142CCA778F39112F8 /* Car.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Car.swift; sourceTree = "<group>"; };
 		388D30C32C6462DA9D934BD1 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		38DC413D5C9B1132930800DB /* Artwork.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Artwork.swift; sourceTree = "<group>"; };
 		3A7A1D7625CA125A8D0EA58A /* PosterType.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PosterType.swift; sourceTree = "<group>"; };
@@ -92,7 +140,10 @@
 		3FCE83382CCA805EBDD07429 /* Search.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Search.swift; sourceTree = "<group>"; };
 		40FEC6F1B63663537E6E73B3 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		418A7921E3EA611EF8D696C7 /* StageRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StageRenderer.swift; sourceTree = "<group>"; };
+		490F5327B15E56AD5DDBA12C /* EqualiserPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EqualiserPanel.swift; sourceTree = "<group>"; };
+		56DACBEDC182610F4969F0B2 /* CadenceWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CadenceWidget.swift; sourceTree = "<group>"; };
 		5AE32BEE3AB7AD2C48E1233C /* PlayingMark.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayingMark.swift; sourceTree = "<group>"; };
+		5C28B7CF3FA04FD8644301A7 /* IconPicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IconPicker.swift; sourceTree = "<group>"; };
 		5FB6EAE2353DCB82C5DE10F1 /* Wardrobe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Wardrobe.swift; sourceTree = "<group>"; };
 		61B120FBD9648600F1D1116E /* SearchPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SearchPage.swift; sourceTree = "<group>"; };
 		67A76C1D7C08F9FFE0863EE1 /* ListenBrainz.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ListenBrainz.swift; sourceTree = "<group>"; };
@@ -104,11 +155,14 @@
 		8C448F3F54122424745EE09E /* Playlists.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Playlists.swift; sourceTree = "<group>"; };
 		8C670ADCD756E89612F67B41 /* SettingsPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsPage.swift; sourceTree = "<group>"; };
 		8CB4A5C74A0FA9FFE69E8DFB /* Player.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Player.swift; sourceTree = "<group>"; };
+		96B3F33B8A01257B678C0AEE /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		A0371CC83C6E6F602BAC826B /* MorePanels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MorePanels.swift; sourceTree = "<group>"; };
 		A1CD840A36B55B471B486D90 /* CoverTile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoverTile.swift; sourceTree = "<group>"; };
 		AEC6C3875A724BA9DCF3C884 /* ListContent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ListContent.swift; sourceTree = "<group>"; };
+		B7782C434C62CB2452140F1C /* Glancer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Glancer.swift; sourceTree = "<group>"; };
 		B8E20D6E779A5A88781CE309 /* Flight.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Flight.swift; sourceTree = "<group>"; };
 		BBEC7A3CAC7089CDD0799674 /* Oi-Regular.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "Oi-Regular.ttf"; sourceTree = "<group>"; };
+		C031E3B559B56005593CEABE /* Buttons.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Buttons.swift; sourceTree = "<group>"; };
 		C09FAE9A2B57A3FD97443F6C /* Shared.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Shared.xcconfig; sourceTree = "<group>"; };
 		C2BFBB9B193FD6E3FCEBBF76 /* StageView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StageView.swift; sourceTree = "<group>"; };
 		C302CDCD7F2ED03A5ACDB9DF /* NodeListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NodeListView.swift; sourceTree = "<group>"; };
@@ -118,21 +172,36 @@
 		CCD2468FAE7A89F2B18DEDAF /* CadenceApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CadenceApp.swift; sourceTree = "<group>"; };
 		CDBD55DE14E52FDF5CFC5B53 /* ListScrubber.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ListScrubber.swift; sourceTree = "<group>"; };
 		CED2B91ADFB3F3A458126C5E /* WaveStrip.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WaveStrip.swift; sourceTree = "<group>"; };
+		CF859C26C6D5F89CD9FBDAC3 /* Inks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Inks.swift; sourceTree = "<group>"; };
 		D071F4DE3E0C4974231E0207 /* PlayQueue.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayQueue.swift; sourceTree = "<group>"; };
 		D2733BBEFF6F72E93ECC5B57 /* Motion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Motion.swift; sourceTree = "<group>"; };
 		D35A562B81500D92D9CDC6DE /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
 		D740FC2D084B7B8F6D86048F /* SleepTimer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SleepTimer.swift; sourceTree = "<group>"; };
+		D91020F44896374EE5B86D38 /* Arrange.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Arrange.swift; sourceTree = "<group>"; };
 		D9EDAB3010580711F7A9CC56 /* Controls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Controls.swift; sourceTree = "<group>"; };
 		DC8E745836F3D43471F67B2F /* Import.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Import.swift; sourceTree = "<group>"; };
 		E4FE154B92EEA49DA2C42DFD /* Look.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Look.swift; sourceTree = "<group>"; };
 		F0C8716B84DC66C315CDE1FA /* Sleeve.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sleeve.swift; sourceTree = "<group>"; };
 		FC13C58144CCEFB710857DE4 /* WidePages.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidePages.swift; sourceTree = "<group>"; };
+		FD0A82494E5375B88B5F43B1 /* Glance.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Glance.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
+		076CC04A36F6862372ED1F18 /* Widget */ = {
+			isa = PBXGroup;
+			children = (
+				56DACBEDC182610F4969F0B2 /* CadenceWidget.swift */,
+				96B3F33B8A01257B678C0AEE /* Info.plist */,
+			);
+			path = Widget;
+			sourceTree = "<group>";
+		};
 		1B2CFDCEC15594279A799044 /* Intents */ = {
 			isa = PBXGroup;
 			children = (
+				C031E3B559B56005593CEABE /* Buttons.swift */,
+				FD0A82494E5375B88B5F43B1 /* Glance.swift */,
+				B7782C434C62CB2452140F1C /* Glancer.swift */,
 				1BAA8C39F1CA3F0E810C4CD2 /* Intents.swift */,
 			);
 			path = Intents;
@@ -153,6 +222,7 @@
 				DC8E745836F3D43471F67B2F /* Import.swift */,
 				196DA7762C97B261A596FF84 /* Library.swift */,
 				AEC6C3875A724BA9DCF3C884 /* ListContent.swift */,
+				18918F8419F198E247AD1EC9 /* Lyrics.swift */,
 				8C448F3F54122424745EE09E /* Playlists.swift */,
 				3FCE83382CCA805EBDD07429 /* Search.swift */,
 				3D82FA0F1BA6E4FD67293776 /* Track.swift */,
@@ -163,10 +233,14 @@
 		61BD71A810CD4ACDBE6E4E92 /* UI */ = {
 			isa = PBXGroup;
 			children = (
+				D91020F44896374EE5B86D38 /* Arrange.swift */,
 				A1CD840A36B55B471B486D90 /* CoverTile.swift */,
+				490F5327B15E56AD5DDBA12C /* EqualiserPanel.swift */,
 				B8E20D6E779A5A88781CE309 /* Flight.swift */,
+				5C28B7CF3FA04FD8644301A7 /* IconPicker.swift */,
 				26A371F8283F63CC7206B98F /* ListenBrainzPanel.swift */,
 				CDBD55DE14E52FDF5CFC5B53 /* ListScrubber.swift */,
+				354A5016D9CADE328F54ABEF /* LyricsPage.swift */,
 				A0371CC83C6E6F602BAC826B /* MorePanels.swift */,
 				C302CDCD7F2ED03A5ACDB9DF /* NodeListView.swift */,
 				69E779BFCB752A940767FE6F /* Panel.swift */,
@@ -188,6 +262,7 @@
 			children = (
 				FD48710B608BE6A57DA448D7 /* Cadence */,
 				2E8B5C4C34420FA46D1D9C8A /* Signing */,
+				076CC04A36F6862372ED1F18 /* Widget */,
 				ADFE63F9A7B11522B6C8E81A /* Products */,
 			);
 			sourceTree = "<group>";
@@ -196,6 +271,7 @@
 			isa = PBXGroup;
 			children = (
 				CCD2468FAE7A89F2B18DEDAF /* CadenceApp.swift */,
+				37BBF7F142CCA778F39112F8 /* Car.swift */,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -217,6 +293,7 @@
 			isa = PBXGroup;
 			children = (
 				2747B5C0BD75EFECA1D2569B /* Cadence.app */,
+				313D3F63F00FF93FC60E0B87 /* CadenceWidget.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -226,6 +303,7 @@
 			children = (
 				D9EDAB3010580711F7A9CC56 /* Controls.swift */,
 				251DB4D5CDBAE7E23231CA2C /* Discs.swift */,
+				CF859C26C6D5F89CD9FBDAC3 /* Inks.swift */,
 				E4FE154B92EEA49DA2C42DFD /* Look.swift */,
 				D2733BBEFF6F72E93ECC5B57 /* Motion.swift */,
 				5AE32BEE3AB7AD2C48E1233C /* PlayingMark.swift */,
@@ -241,11 +319,13 @@
 			children = (
 				C83351C3425F956459739AF1 /* Haptics.swift */,
 				67A76C1D7C08F9FFE0863EE1 /* ListenBrainz.swift */,
+				28E99AD6C728CD8E8C8717F3 /* Output.swift */,
 				8CB4A5C74A0FA9FFE69E8DFB /* Player.swift */,
 				D071F4DE3E0C4974231E0207 /* PlayQueue.swift */,
 				236EFFA1A5890883854B97CF /* Scrobble.swift */,
 				D740FC2D084B7B8F6D86048F /* SleepTimer.swift */,
 				2E00F2F601B2CC09F2476841 /* SongMap.swift */,
+				33C5931B74A54D995BAA373A /* Tone.swift */,
 				0ED9FB7FAF51BF8F71F73302 /* Waveform.swift */,
 			);
 			path = Audio;
@@ -293,10 +373,12 @@
 			buildPhases = (
 				1F5350DE3B53E65CAAF89D1D /* Sources */,
 				BFA5A0EE784FE6F59E5E0293 /* Resources */,
+				D57FF7F6BEE70DC10BCD928E /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				D15EBA6683184542F989830D /* PBXTargetDependency */,
 			);
 			name = Cadence;
 			packageProductDependencies = (
@@ -304,6 +386,23 @@
 			productName = Cadence;
 			productReference = 2747B5C0BD75EFECA1D2569B /* Cadence.app */;
 			productType = "com.apple.product-type.application";
+		};
+		35B32498DC1FC429EF33A3A0 /* CadenceWidget */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 761FA76289F4283764D8C029 /* Build configuration list for PBXNativeTarget "CadenceWidget" */;
+			buildPhases = (
+				ABAA251C709CB96477E8B32E /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = CadenceWidget;
+			packageProductDependencies = (
+			);
+			productName = CadenceWidget;
+			productReference = 313D3F63F00FF93FC60E0B87 /* CadenceWidget.appex */;
+			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
 
@@ -315,6 +414,9 @@
 				LastUpgradeCheck = 1600;
 				TargetAttributes = {
 					1D9D0CF3C214130166213D80 = {
+						ProvisioningStyle = Automatic;
+					};
+					35B32498DC1FC429EF33A3A0 = {
 						ProvisioningStyle = Automatic;
 					};
 				};
@@ -334,6 +436,7 @@
 			projectRoot = "";
 			targets = (
 				1D9D0CF3C214130166213D80 /* Cadence */,
+				35B32498DC1FC429EF33A3A0 /* CadenceWidget */,
 			);
 		};
 /* End PBXProject section */
@@ -361,14 +464,22 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A94933D3858D00A1C9BA5CEE /* Arrange.swift in Sources */,
 				4BB2C8DAB333F51F67F4FD40 /* Artwork.swift in Sources */,
+				A5BDD3D92150AA4DB0743CCF /* Buttons.swift in Sources */,
 				43A6653D967FC59ABC91624E /* CadenceApp.swift in Sources */,
+				1B40377318F3374C0F820ED9 /* Car.swift in Sources */,
 				DD2DDD3993E316C3B7016D3D /* Controls.swift in Sources */,
 				030CB95F377EE80F81927801 /* CoverTile.swift in Sources */,
 				76AD3ECE9AAAAAECDCDD37B2 /* Discs.swift in Sources */,
+				BF7EED6D49F306443E2239D9 /* EqualiserPanel.swift in Sources */,
 				D291BC57B04D1B0AAAF65351 /* Flight.swift in Sources */,
+				9705900AFBA2CADD1ACA8BDC /* Glance.swift in Sources */,
+				68ABFDEC656BF103E0016ADD /* Glancer.swift in Sources */,
 				56CE6FAADB3BDE5A60CE5CD6 /* Haptics.swift in Sources */,
+				C71BAF33FE3B84A98AC38839 /* IconPicker.swift in Sources */,
 				17DF0F3ED498E61308CEA186 /* Import.swift in Sources */,
+				010CCBF5D16A59A832315CD1 /* Inks.swift in Sources */,
 				EB586159A8032A16246604CC /* Intents.swift in Sources */,
 				4022A70C236BDFB3860E21FC /* Library.swift in Sources */,
 				4CB866D3BC447846AFA315E2 /* ListContent.swift in Sources */,
@@ -376,9 +487,12 @@
 				75490F6C991919BABACB6ED8 /* ListenBrainz.swift in Sources */,
 				11E309DDD396F91E3143C472 /* ListenBrainzPanel.swift in Sources */,
 				93A4960EA51CF332662E5C8B /* Look.swift in Sources */,
+				FDA2B0C207BB5E22F594B91E /* Lyrics.swift in Sources */,
+				C27093D199C26A59091F5A8E /* LyricsPage.swift in Sources */,
 				7EB8B3DFB7634A090BA8D066 /* MorePanels.swift in Sources */,
 				0B04CE3D888E341E54A7D8E0 /* Motion.swift in Sources */,
 				804E59F6FA807D940F8CC038 /* NodeListView.swift in Sources */,
+				17980E47681D905DCCBBDCA2 /* Output.swift in Sources */,
 				71D3B6D3FA792A0F02A085F7 /* Panel.swift in Sources */,
 				36F78488D2EAC55713A6CF0C /* PlayQueue.swift in Sources */,
 				18894F2D4C397EF026BAE74B /* Player.swift in Sources */,
@@ -404,6 +518,7 @@
 				682EA4CAE308805FB210007B /* Swipes.swift in Sources */,
 				30F5E88977EDB0EFA92EF2A9 /* Tally.swift in Sources */,
 				5186EC7F8ED298BB27E18BED /* Thrift.swift in Sources */,
+				EC55AB9ED339DF81BAD5697D /* Tone.swift in Sources */,
 				F2D0E1E439AD5F93EFE3ADF8 /* Track.swift in Sources */,
 				4B5925214B57CA7732864024 /* TypeArt.swift in Sources */,
 				F30708A7F6214D689961C221 /* Wardrobe.swift in Sources */,
@@ -413,7 +528,27 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		ABAA251C709CB96477E8B32E /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				E722848DEEDF9033E5630793 /* Buttons.swift in Sources */,
+				83DFA00547668424683DFA4B /* CadenceWidget.swift in Sources */,
+				D8E21817D17C45118F2EE822 /* Glance.swift in Sources */,
+				78DBF70E998068DC6EB63EDB /* Inks.swift in Sources */,
+				EB18375160997087611F7353 /* PosterType.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		D15EBA6683184542F989830D /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 35B32498DC1FC429EF33A3A0 /* CadenceWidget */;
+			targetProxy = D3D1F64DA6A9A16C3616CA9A /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		0AC6D37A18265C6868E862C8 /* Debug */ = {
@@ -421,6 +556,8 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
+				CODE_SIGN_ENTITLEMENTS = Signing/Cadence.entitlements;
+				"CODE_SIGN_ENTITLEMENTS[sdk=iphonesimulator*]" = Signing/Simulator.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				INFOPLIST_FILE = Cadence/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -428,7 +565,7 @@
 					"@executable_path/Frameworks",
 				);
 				MTL_FAST_MATH = YES;
-				PRODUCT_BUNDLE_IDENTIFIER = com.pocket.cadence.phone;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(CADENCE_ID)";
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
@@ -439,6 +576,8 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
+				CODE_SIGN_ENTITLEMENTS = Signing/Cadence.entitlements;
+				"CODE_SIGN_ENTITLEMENTS[sdk=iphonesimulator*]" = Signing/Simulator.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				INFOPLIST_FILE = Cadence/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -446,8 +585,26 @@
 					"@executable_path/Frameworks",
 				);
 				MTL_FAST_MATH = YES;
-				PRODUCT_BUNDLE_IDENTIFIER = com.pocket.cadence.phone;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(CADENCE_ID)";
 				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		9CCD6087A4755B44A3052310 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = Signing/Widget.entitlements;
+				INFOPLIST_FILE = Widget/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(CADENCE_ID).widget";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) WIDGET";
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Release;
@@ -457,6 +614,7 @@
 			baseConfigurationReference = C09FAE9A2B57A3FD97443F6C /* Shared.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
+				CADENCE_ID = com.pocket.cadence.phone;
 				CLANG_ANALYZER_NONNULL = YES;
 				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
 				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
@@ -488,7 +646,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 3;
+				CURRENT_PROJECT_VERSION = 4;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -501,7 +659,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 1.1;
+				MARKETING_VERSION = 1.2;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -517,6 +675,7 @@
 			baseConfigurationReference = C09FAE9A2B57A3FD97443F6C /* Shared.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
+				CADENCE_ID = com.pocket.cadence.phone;
 				CLANG_ANALYZER_NONNULL = YES;
 				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
 				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
@@ -548,7 +707,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 3;
+				CURRENT_PROJECT_VERSION = 4;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -567,7 +726,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 1.1;
+				MARKETING_VERSION = 1.2;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -576,6 +735,24 @@
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 				SWIFT_VERSION = 6.0;
+			};
+			name = Debug;
+		};
+		F56CE28EC272AC6071C67580 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = Signing/Widget.entitlements;
+				INFOPLIST_FILE = Widget/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(CADENCE_ID).widget";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) WIDGET";
+				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Debug;
 		};
@@ -596,6 +773,15 @@
 			buildConfigurations = (
 				C78721ED836CA881972A504D /* Debug */,
 				9DBE9E0079A7DB194A03BF0C /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		761FA76289F4283764D8C029 /* Build configuration list for PBXNativeTarget "CadenceWidget" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				F56CE28EC272AC6071C67580 /* Debug */,
+				9CCD6087A4755B44A3052310 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;

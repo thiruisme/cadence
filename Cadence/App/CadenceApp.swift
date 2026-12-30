@@ -94,7 +94,7 @@ final class AppModel {
     }
 
     func settings() {
-        if path.last?.keys != [SettingsPage.key] { path.append(NodePath(keys: [SettingsPage.key])) }
+        if path.last?.keys != [SettingsPage.key] { SettingsPage.down = 0; path.append(NodePath(keys: [SettingsPage.key])) }
     }
 
     func openPlayer() {
@@ -120,6 +120,7 @@ final class AppModel {
     /// One step back from the player: the queue is covered again, and from there it is back to the list that is playing, centred on this song.
     func leavePlayer() {
         if Lift.shared.open { Lift.shared.close(); return }
+        if Lyrics.shared.open { Lyrics.shared.open = false; return }
         let flight = Flight.shared, ctx = Player.shared.context, t = Player.shared.current
         if flight.can, playerOpen {
             let b = (ctx?.keyPath ?? path.last?.keys).map(Flight.page) ?? Flight.home
@@ -230,6 +231,13 @@ final class AppModel {
             if UserDefaults.standard.bool(forKey: "playerOpen") { playerOpen = true }
         }
         #if DEBUG || TRIALS
+        if Trial.has("-settings") { path = [NodePath(keys: [SettingsPage.key])] }
+        if Trial.has("-arrange"), let n = Library.shared.node(keyPath: path.last?.keys ?? []) { ArrangePage.open(n) }
+        if Trial.has("-panel"), let n = path.last.flatMap({ Library.shared.node(keyPath: $0.keys) }) { Panels.shared.show(.page(n)) }
+        if Trial.has("-ending") { Task { await Player.shared.trialEnding() } }
+        if Trial.has("-car") { Task { await CarScene.trial() } }
+        if Trial.has("-equaliser") { Panels.shared.show(.equaliser) }
+        if Trial.has("-lyrics") { Task { try? await Task.sleep(for: .seconds(2)); Lyrics.shared.open = true } }
         if Trial.has("-page"), let keys = path.last?.keys, let n = Library.shared.node(keyPath: keys) {          // the page it opened on, playing: scrolled to its middle, or (-up) with the player over it
             Player.shared.level = 0                          // nobody asked to hear it
             Player.shared.playNode(n, shuffle: false)

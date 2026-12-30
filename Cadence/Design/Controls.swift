@@ -35,8 +35,3 @@ struct Key: View {
             .frame(width: side, height: side)
     }
 }
-
-extension Palette {
-    /// Whichever of the pale and the dark ink reads better on `ground`.
-    func over(_ ground: RGB) -> RGB { [poster[4], poster[3]].max { $0.contrast(ground) < $1.contrast(ground) }! }
-}

@@ -43,6 +43,7 @@ struct NodeListView: View {
         let _ = library.generation, _ = keys.isEmpty || keys[0] == "playlists" ? library.lists : 0
         if keys == [SearchPage.key] { SearchPage() }
         else if keys == [SettingsPage.key] { SettingsPage() }
+        else if keys.first == ArrangePage.key { ArrangePage(id: keys.last!) }
         else if let node = library.node(keyPath: keys) {
             let wide = AppModel.shared.wide
             if node.kind == .root { if wide, !node.children.isEmpty, library.trackCount > 0 { WideHome(node: node) } else { LibraryHome(node: node) } }
@@ -333,8 +334,8 @@ private struct NodePage: View {
 
     /// The year a run of albums belongs to, running up the side of its first row.
     private func year(_ s: ListSection, _ c: Palette, _ wide: CGFloat) -> some View {
-        let small = setting.mode == .compact, grid = setting.mode.columns > 1, known = Int(s.title) != nil
-        return Text(known ? s.title : small ? "?" : "No year").font(.tall(small ? 22 : grid ? 27 : known ? 42 : 40)).foregroundStyle(c.pale).fixedSize()
+        let small = setting.mode == .compact, grid = setting.mode.columns > 1, known = !s.title.hasPrefix("No ")
+        return Text(known ? s.title : small ? "?" : s.title).font(.tall(small ? 22 : grid ? 27 : known ? 42 : 40)).foregroundStyle(c.pale).fixedSize()
             .rotationEffect(.degrees(-90)).offset(x: grid ? 1.5 : 0).frame(width: wide)
             .frame(height: small ? 50 : grid ? (known ? 54 : 78) : known ? 88 : 116)
             .accessibilityLabel("\(s.title), \(s.tail)")

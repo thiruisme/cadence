@@ -16,13 +16,17 @@ final class Panels {
         case name(String?, [Track])         // of a playlist: one there is, or (nil) a new one with these songs
         case delete(String)                 // a playlist
         case sleep                          // when the music ends by itself
-        case icon                           // the app's on the home screen
+        case equaliser
+        case icon                           // the app's own
         case listens                        // where songs are reported to, and as whom
         case privacy                        // what stays on the phone, and what does not
+
+        var isDrawnOn: Bool { if case .equaliser = self { true } else { false } }
     }
     struct Open: Identifiable { let id: Int, about: About }
 
     private(set) var open: Open?
+    var pull: CGFloat = 0                    // how far a finger has it down
     @ObservationIgnored private var count = 0
     private static let move = Animation.spring(response: 0.26, dampingFraction: 0.96)
 
@@ -40,7 +44,6 @@ final class Panels {
 struct PanelHost: View {
     private let panels = Panels.shared
     private let app = AppModel.shared
-    @State private var pull: CGFloat = 0
     @State private var tall: CGFloat = 0                     // how high the open one would like to be
 
     var body: some View {
@@ -58,8 +61,8 @@ struct PanelHost: View {
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { tall = $0 }
                         .scaleEffect(small, anchor: app.wide ? .bottomTrailing : .bottom)
                         .frame(maxWidth: app.wide || geo.size.width > 560 ? 460 : .infinity).frame(maxWidth: .infinity, alignment: app.wide ? .trailing : .center).padding(.trailing, app.wide ? WideRoom.side : 0)
-                        .offset(y: pull)
-                        .highPriorityGesture(DragGesture(minimumDistance: 12, coordinateSpace: .global).onChanged(pulled).onEnded(let_go))
+                        .offset(y: panels.pull)
+                        .highPriorityGesture(Self.pull, including: p.about.isDrawnOn ? .subviews : .all)
                         .accessibilityAddTraits(.isModal)
                         .accessibilityAction(.escape) { panels.close() }
                         .id(p.id)
@@ -71,17 +74,22 @@ struct PanelHost: View {
             .allowsHitTesting(panels.open != nil)   // one on its way out is in nobody's way
             .ignoresSafeArea()                      // a panel goes down to the edge of the glass, and is told how much of that is not for use
         }
-        .onChange(of: panels.open?.id) { pull = 0 }
+        .onChange(of: panels.open?.id) { panels.pull = 0 }
     }
 
-    private func pulled(_ g: DragGesture.Value) {
+    /// What puts a panel away. One that is drawn on with a finger has it on its head alone.
+    static var pull: some Gesture { DragGesture(minimumDistance: 12, coordinateSpace: .global).onChanged(pulled).onEnded(let_go) }
+
+    private static func pulled(_ g: DragGesture.Value) {
+        let panels = Panels.shared
         guard panels.open != nil else { return }
-        if abs(g.translation.width) > abs(g.translation.height) * 1.4, pull < 8 { panels.close(); return }
-        pull = max(0, g.translation.height)
+        if abs(g.translation.width) > abs(g.translation.height) * 1.4, panels.pull < 8 { panels.close(); return }
+        panels.pull = max(0, g.translation.height)
     }
-    private func let_go(_ g: DragGesture.Value) {
-        if pull > 56 || g.velocity.height > 300 { panels.close() }
-        else { withAnimation(.spring(response: 0.22, dampingFraction: 1)) { pull = 0 } }
+    private static func let_go(_ g: DragGesture.Value) {
+        let panels = Panels.shared
+        if panels.pull > 56 || g.velocity.height > 300 { panels.close() }
+        else { withAnimation(.spring(response: 0.22, dampingFraction: 1)) { panels.pull = 0 } }
     }
 }
 
@@ -104,10 +112,11 @@ private struct PanelView: View {
     var body: some View {
         switch about {
         case .item(let n, let list): Inked(track: n.cover, name: n.title) { sheet($0, n, rows: offers(n, list)) }
-        case .playing: if let t = player.current { song(t, [[add([t], nil), favourite(t)], [sleep], places(t)]) }
+        case .playing: if let t = player.current { song(t, [[add([t], nil), favourite(t)], [sleep, equaliser]] + (Lyrics.shared.song == t && Lyrics.shared.now != nil ? [[lyrics]] : []) + [places(t)]) }
         case .queued(let i): if let t = player.queued(i) { song(t, queueOffers(i, t)) }
         case .page(let n): PageChoices(node: n, foot: foot)
         case .sleep: SleepChoice(foot: foot)
+        case .equaliser: EqualiserPanel(foot: foot)
         case .icon: IconChoice(foot: foot)
         case .listens: ListenBrainzChoice(foot: foot, high: high)
         case .privacy: PrivacyNote(foot: foot)
@@ -190,8 +199,11 @@ private struct PanelView: View {
     }
     private var sleep: Offer {
         let s = SleepTimer.shared
-        return Offer(title: s.afterSong ? "Sleeps after this song" : s.isOn ? "Sleeps in \(Int((s.left / 60).rounded(.up))) min" : "Sleep timer", symbol: "moon.fill") { panels.show(.sleep) }
+        return Offer(title: s.afterSong ? "This song" : s.isOn ? "\(Int((s.left / 60).rounded(.up))) min" : "Sleep timer", symbol: "moon.fill",
+                     label: s.afterSong ? "Sleeps after this song" : s.isOn ? "Sleeps in \(Int((s.left / 60).rounded(.up))) minutes" : nil) { panels.show(.sleep) }
     }
+    private var lyrics: Offer { Offer(title: "Lyrics", symbol: "quote.opening") { Lyrics.shared.open = true } }
+    private var equaliser: Offer { Offer(title: "Equaliser", symbol: "slider.vertical.3") { panels.show(.equaliser) } }
     private func playlist(_ n: Node) -> [Offer] {
         [Offer(title: "Rename", symbol: "pencil") { panels.show(.name(n.key, n.allTracks)) }, Offer(title: "Delete", symbol: "trash.fill") { panels.show(.delete(n.key)) }]
     }
@@ -275,7 +287,12 @@ private struct PageChoices: View {
     private func choices(_ p: Palette, _ setting: ViewSetting) -> some View {
         let orders = ViewSettings.sortChoices(node), two = orders.count > 3
         return VStack(spacing: 0) {
-            Slab(title: "Search", symbol: "magnifyingglass", ground: p.poster[3], type: p.over(p.poster[3])) { panels.close(); AppModel.shared.search() }
+            HStack(spacing: 0) {
+                Slab(title: "Search", symbol: "magnifyingglass", ground: p.poster[3], type: p.over(p.poster[3])) { panels.close(); AppModel.shared.search() }
+                if node.kind == .playlist, !node.children.isEmpty {
+                    Slab(title: "Move songs", symbol: "arrow.up.arrow.down", ground: p.poster[1], type: p.over(p.poster[1])) { panels.close(); ArrangePage.open(node) }
+                }
+            }
             if node.kind == .playlist, node.key != Playlists.favourites {
                 HStack(spacing: 0) {
                     Slab(title: "Rename", symbol: "pencil", ground: p.poster[0], type: p.over(p.poster[0])) { panels.show(.name(node.key, node.allTracks)) }
@@ -300,7 +317,7 @@ private struct PageChoices: View {
                 HStack(spacing: 0) {
                     ForEach(rows[r], id: \.id) { o in
                         let on = o.id == setting.sort || orders.count == 1, ground = p.poster[on ? 0 : 4]
-                        Slab(title: o.label, symbol: on ? (setting.reverse ? "arrow.down" : "arrow.up") : nil, ground: ground, type: p.over(ground), foot: r == rows.count - 1 ? foot : 0) {
+                        Slab(title: o.label, symbol: on ? (setting.reverse != (o.id == 7) ? "arrow.down" : "arrow.up") : nil, ground: ground, type: p.over(ground), foot: r == rows.count - 1 ? foot : 0) {
                             var s = setting
                             s.reverse = on ? !setting.reverse : false          // the order there is, chosen again, is turned round
                             if !on { s.sort = o.id }

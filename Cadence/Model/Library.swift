@@ -113,6 +113,7 @@ final class Library {
         ArtStore.shared.warm(tree.child(key: "albums")?.children.flatMap(\.directTracks) ?? [])
         Player.shared.libraryChanged()
         AppModel.shared.restoreOnce()                // here and not when the page hears of it: the first picture is then already the right one
+        if generation > 1 { EvenVolume.shared.keep(found) }
         if generation > 1, !found.isEmpty {          // not the index as it was, but another library: what was worked out for songs that are gone can go too
             Task.detached(priority: .background) {
                 await SongMapStore.shared.keep(Set(found.map(SongMapStore.fileName)))
@@ -219,7 +220,7 @@ enum Scanner {
         let loaded = ContinuousClock.now
 
         // What is on disk now.
-        var files: [(rel: String, mtime: Double, size: Int64)] = []
+        var files: [File] = []
         var covers: [String: Cover] = [:]            // folder -> its best cover picture (both below the music folder)
         guard walk(&files, &covers) else { return nil }
         let before = byID(saved)
@@ -230,6 +231,7 @@ enum Scanner {
             let old = before["f/" + f.rel]
             if stale || old == nil || old!.mtime != f.mtime || old!.size != f.size { toRead.append(i); if old == nil { unread.insert(i) } }
             tracks.append(old ?? Track(id: "f/" + f.rel, relPath: f.rel))
+            if tracks[i].added == nil { tracks[i].added = f.added }          // it stays what it was when the song was first seen
         }
         // Tags of new and changed files, a few files at a time. What a long import has found so far is shown and written down every other second.
         if !toRead.isEmpty {
@@ -242,7 +244,8 @@ enum Scanner {
                 }
                 for _ in 0..<6 { add() }
                 for await (i, t) in group {
-                    tracks[i] = t; unread.remove(i); add()
+                    let added = tracks[i].added
+                    tracks[i] = t; tracks[i].added = added; unread.remove(i); add()
                     if !unread.isEmpty, ContinuousClock.now - shown > .seconds(2) {
                         let sofar = filed(tracks.indices.filter { !unread.contains($0) }.map { tracks[$0] }, covers)
                         await publish(sofar, buildTree(sofar), false)
@@ -299,8 +302,12 @@ enum Scanner {
 
     private struct Cover { var path: String, mtime: Double, size: Int64 }
 
-    private static func walk(_ files: inout [(rel: String, mtime: Double, size: Int64)], _ covers: inout [String: Cover]) -> Bool {
-        let keys: Set<URLResourceKey> = [.isDirectoryKey, .fileSizeKey, .contentModificationDateKey]
+    private struct File { var rel: String, mtime: Double, size: Int64, added: Double }
+
+    private static func walk(_ files: inout [File], _ covers: inout [String: Cover]) -> Bool {
+        let keys: Set<URLResourceKey> = [.isDirectoryKey, .fileSizeKey, .contentModificationDateKey, .addedToDirectoryDateKey]
+        // A folder that is moved in brings its songs with it, and only of the folder itself is it known when that was.
+        var came: [String: Double] = ["": 0]
         // The paths come below the music folder at once: resolving every file on its own took four fifths of the time.
         let root = Library.musicRoot.resolvingSymlinksInPath()
         guard access(root.path(percentEncoded: false), R_OK) == 0,
@@ -308,9 +315,12 @@ enum Scanner {
         var best: [String: Int] = [:]
         for case let url as URL in e {
             let ext = url.pathExtension.lowercased(), audio = audioExtensions.contains(ext)
-            guard audio || pictureExtensions.contains(ext), let v = try? url.resourceValues(forKeys: keys), v.isDirectory != true else { continue }
-            let path = url.relativePath, mtime = v.contentModificationDate?.timeIntervalSince1970 ?? 0, size = Int64(v.fileSize ?? 0)
-            if audio { files.append((path, mtime, size)); continue }
+            guard audio || ext.isEmpty || pictureExtensions.contains(ext) || url.hasDirectoryPath, let v = try? url.resourceValues(forKeys: keys) else { continue }
+            let path = url.relativePath, since = max(v.addedToDirectoryDate?.timeIntervalSince1970 ?? 0, came[(path as NSString).deletingLastPathComponent] ?? 0)
+            if v.isDirectory == true { came[path] = since; continue }
+            guard audio || pictureExtensions.contains(ext) else { continue }
+            let mtime = v.contentModificationDate?.timeIntervalSince1970 ?? 0, size = Int64(v.fileSize ?? 0)
+            if audio { files.append(File(rel: path, mtime: mtime, size: size, added: since > 0 ? since : mtime)); continue }
             // The one that is called a cover; else one that has it in its name, any other, and last what shows the back or the disc. Of equals the larger.
             let name = url.deletingPathExtension().lastPathComponent.lowercased(), dir = (path as NSString).deletingLastPathComponent
             let rank = coverNames.firstIndex(of: name) ?? (otherPictures.contains { name.contains($0) } ? 99 : name.contains("cover") || name.contains("front") ? 20 : 50)
@@ -412,6 +422,7 @@ enum Scanner {
             t.trackNo = item.albumTrackNumber
             t.discNo = item.discNumber
             t.duration = item.playbackDuration
+            t.added = item.dateAdded.timeIntervalSince1970
             if let d = item.releaseDate { t.year = Calendar.current.component(.year, from: d) }
             else if let y = item.value(forProperty: "year") as? Int { t.year = y }
             if item.artwork != nil { t.art = .media(item.persistentID); t.artKey = t.album.isEmpty ? "M|s\(item.persistentID)" : "M|\(item.albumPersistentID)" }
@@ -484,6 +495,7 @@ enum Scanner {
             for album in [pair!.0, pair!.1] {
                 album.add(.song(t, t.artistName))
                 if t.year > album.year { album.year = t.year }
+                album.added = max(album.added, t.added ?? 0)
             }
         }
         func byTrackNo(_ a: Node, _ b: Node) -> Bool {

@@ -177,6 +177,20 @@ struct WideBrowse: View {
 
     /// The orders it can be in; the one it is in, chosen again, is turned round. And what can be done with all of it.
     private func orders(_ c: Palette) -> some View {
+        HStack(spacing: 0) {
+            // Five words are more than an open Duo has room for at full size: they move closer, and only then get smaller.
+            ViewThatFits(in: .horizontal) { words(c, 32, 22); words(c, 32, 14); words(c, 26, 10) }
+            Spacer(minLength: 12)
+            if node.viewKey == "playlists" { sign("plus", "New playlist", c) { Panels.shared.show(.name(nil, [])) } }
+            else if !content.items.isEmpty {
+                sign("shuffle", "Shuffle", c) { player.playNode(node, shuffle: true) }
+                sign("play.fill", "Play", c) { player.playNode(node, shuffle: false) }
+            }
+            sign("magnifyingglass", "Search", c) { app.search() }
+        }
+        .padding(.leading, 30).frame(height: 60)
+    }
+    private func words(_ c: Palette, _ size: CGFloat, _ gap: CGFloat) -> some View {
         let all = ViewSettings.sortChoices(node), ink = c.poster[4], pale = c.poster[3]
         return HStack(spacing: 0) {
             ForEach(all, id: \.id) { o in
@@ -191,21 +205,13 @@ struct WideBrowse: View {
                     cleared?.cancel()
                     cleared = Task { try? await Task.sleep(for: .milliseconds(620)); if !Task.isCancelled { before = [] } }
                 } label: {
-                    Text(o.label.uppercased()).font(.tall(32)).foregroundStyle((on ? ink : pale).color.opacity(on ? 1 : 0.55)).padding(.horizontal, 22).frame(height: 60)
+                    Text(o.label.uppercased()).font(.tall(size)).lineLimit(1).fixedSize().foregroundStyle((on ? ink : pale).color.opacity(on ? 1 : 0.55)).padding(.horizontal, gap).frame(height: 60)
                         .background { if on { pale.color.matchedGeometryEffect(id: "lit", in: lit) } }.contentShape(.rect)
                         .animation(Motion.shared.still ? nil : .snappy(duration: 0.24, extraBounce: 0), value: setting.sort)
                 }
                 .buttonStyle(Pressed()).accessibilityAddTraits(on ? .isSelected : []).accessibilityValue(on ? (setting.reverse ? "Last first" : "In order") : "")
             }
-            Spacer(minLength: 12)
-            if node.viewKey == "playlists" { sign("plus", "New playlist", c) { Panels.shared.show(.name(nil, [])) } }
-            else if !content.items.isEmpty {
-                sign("shuffle", "Shuffle", c) { player.playNode(node, shuffle: true) }
-                sign("play.fill", "Play", c) { player.playNode(node, shuffle: false) }
-            }
-            sign("magnifyingglass", "Search", c) { app.search() }
         }
-        .padding(.leading, 30).frame(height: 60)
     }
     private func sign(_ s: String, _ name: String, _ c: Palette, _ act: @escaping () -> Void) -> some View {
         Button { act(); Haptics.shared.play(.tick) } label: { Key(symbol: s, inks: c, side: 38, ground: c.poster[4]).frame(width: 52, height: 60).contentShape(.rect) }
