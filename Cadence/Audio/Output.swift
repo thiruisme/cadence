@@ -10,6 +10,8 @@ final class Output {
     static let shared = Output()
     private(set) var name = UIDevice.current.model
     private(set) var symbol = Output.own
+    private(set) var wired = false                   // headphones on a cable, or on a converter at the end of one
+    private(set) var rate = 0.0                      // samples a second, as iOS gives them to the device
     /// Whether the player names it.
     var shown = UserDefaults.standard.object(forKey: "outputShown") as? Bool ?? true { didSet { UserDefaults.standard.set(shown, forKey: "outputShown") } }
 
@@ -24,10 +26,11 @@ final class Output {
     }
 
     /// The answer comes from another process and may take its time: not asked for on the main thread.
-    private func look() {
+    func look() {
         Self.queue.async {
             let outs = AVAudioSession.sharedInstance().currentRoute.outputs.map { (name: $0.portName, kind: $0.portType) }
-            Task { @MainActor in Output.shared.take(outs) }
+            let rate = AVAudioSession.sharedInstance().sampleRate
+            Task { @MainActor in Output.shared.take(outs); if rate != Output.shared.rate { Output.shared.rate = rate } }
         }
     }
     private func take(_ outs: [(name: String, kind: AVAudioSession.Port)]) {
@@ -36,8 +39,11 @@ final class Output {
         #endif
         let here = outs.first.map { $0.kind == .builtInSpeaker || $0.kind == .builtInReceiver } ?? true
         let n = here ? UIDevice.current.model : outs.map(\.name).joined(separator: " + "), s = here ? Self.own : Self.sign(outs[0].name, outs[0].kind)          // two pairs of headphones can listen at once
-        if n != name { name = n }
+        let w = !here && outs.allSatisfy { [.headphones, .usbAudio, .lineOut].contains($0.kind) }
+        if w != wired { wired = w }
         if s != symbol { symbol = s }
+        if n != name { name = n }
+        Sound.shared.moved()
     }
 
     private static func sign(_ name: String, _ kind: AVAudioSession.Port) -> String {

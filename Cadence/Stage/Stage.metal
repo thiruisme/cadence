@@ -228,3 +228,30 @@ struct Still {
     float3 colour = pattern(p, size, size * 0.5, int(kind), 20.0, 0.0, val, float3(bg.rgb), float3(a.rgb), float3(b.rgb), 0.34) * grain(p * 1.8);
     return half4(half3(colour), 1) * c.a;
 }
+
+// ---------- Crescendo's curve ----------
+
+static float3 lab(float3 c) {
+    c = pow(max(c, 0.0), 2.2);
+    float3 l = pow(float3(dot(c, float3(0.4122, 0.5363, 0.0515)), dot(c, float3(0.2119, 0.6807, 0.1074)), dot(c, float3(0.0883, 0.2817, 0.6300))), 1 / 3.0);
+    return float3(dot(l, float3(0.2105, 0.7936, -0.0041)), dot(l, float3(1.9780, -2.4286, 0.4506)), dot(l, float3(0.0259, 0.7828, -0.8087)));
+}
+static float3 unlab(float3 c) {
+    float3 l = float3(c.x + 0.3963 * c.y + 0.2158 * c.z, c.x - 0.1056 * c.y - 0.0639 * c.z, c.x - 0.0895 * c.y - 1.2915 * c.z);
+    l = l * l * l;
+    return pow(max(float3(dot(l, float3(4.0767, -3.3077, 0.2310)), dot(l, float3(-1.2684, 2.6098, -0.3413)), dot(l, float3(-0.0042, -0.7034, 1.7076))), 0.0), 1 / 2.2);
+}
+
+/// The ground the curve is made of. Its colour runs down from the edge, whatever way that goes: the loud ink where the sound is raised,
+/// the cover's own where it is left alone, and the deep one at the foot. With the grain of the player's prints.
+[[stitchable]] half4 hill(float2 p, half4 c, float2 size, float zero, float top, half4 base, half4 deep, half4 hot, float live, device const float *edge, int n) {
+    if (c.a <= 0) return half4(0);
+    float at = clamp(p.x / size.x, 0.0, 1.0) * (n - 1); int i = min(int(at), n - 2);
+    float e = mix(edge[i], edge[i + 1], at - i), under = clamp((p.y - e) / max(1.0, size.y - e), 0.0, 1.0);
+    float raised = smoothstep(0.0, 0.75, (zero - e) / max(1.0, zero - top));
+    float3 b = lab(float3(base.rgb)), d = lab(float3(deep.rgb)), h = lab(float3(hot.rgb));
+    float3 col = mix(mix(b, h, raised), b, smoothstep(0.0, 0.5, under));
+    col = mix(col, d, smoothstep(0.25, 1.0, under));
+    float3 rgb = unlab(col) * grain(p * 1.8);
+    return half4(half3(rgb) * half(live), half(live)) * c.a;
+}

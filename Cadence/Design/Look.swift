@@ -35,14 +35,24 @@ struct Look: Equatable, Sendable {
     }
 }
 
-/// A pattern standing still, drawn by the same code as the player's.
-struct PatternView: View {
+/// A colour on its way to another.
+typealias Tint = Color.Resolved
+extension Tint { @MainActor init(_ c: RGB) { self = c.color.resolve(in: EnvironmentValues()) } }
+
+/// A pattern standing still, drawn by the same code as the player's. What a shader is given is not animated by itself, so its colours are here.
+struct PatternView: View, @MainActor Animatable {
     let look: Look
+    private var ground: Tint, first: Tint, second: Tint
+    init(look l: Look) { look = l; ground = Tint(l.ground); first = Tint(l.first); second = Tint(l.second) }
+    var animatableData: AnimatablePair<Tint.AnimatableData, AnimatablePair<Tint.AnimatableData, Tint.AnimatableData>> {
+        get { .init(ground.animatableData, .init(first.animatableData, second.animatableData)) }
+        set { ground.animatableData = newValue.first; first.animatableData = newValue.second.first; second.animatableData = newValue.second.second }
+    }
     var body: some View {
         GeometryReader { geo in
-            Rectangle().fill(look.ground.color)
+            Rectangle().fill(Color(ground))
                 .colorEffect(ShaderLibrary.posterPattern(.float2(geo.size), .float(Float(look.pattern)), .float(Float(look.seed % 4096)),
-                                                         .color(look.ground.color), .color(look.first.color), .color(look.second.color)))
+                                                         .color(Color(ground)), .color(Color(first)), .color(Color(second))))
         }
     }
 }

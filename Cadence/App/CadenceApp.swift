@@ -182,9 +182,13 @@ final class AppModel {
         }
     }
 
+    /// From one song's colours to the next one's.
+    static let blend = Animation.easeInOut(duration: 0.5)
+
     private func use(_ p: Palette) {
         guard p != palette else { return }
-        palette = p
+        // Under the player the stage changes the colours, page by page. A page that lies over it stays where it is, and goes from the old ones to the new.
+        if playerOpen, Lift.shared.bare || Lyrics.shared.open { withAnimation(Self.blend) { palette = p } } else { palette = p }
         followWhenStill()
     }
 
@@ -193,7 +197,7 @@ final class AppModel {
     /// rest when the player hides it: re-tinting the whole app costs frames, and those belong to the stage.
     private func followWhenStill() {
         listTask?.cancel()
-        guard playerOpen else { follow(); return }
+        guard playerOpen, Panels.shared.open == nil else { follow(); return }
         listTask = Task {
             try? await Task.sleep(for: .milliseconds(300))
             while !Task.isCancelled, stageInTransit { try? await Task.sleep(for: .milliseconds(120)) }
@@ -205,7 +209,7 @@ final class AppModel {
         let id = Player.shared.current?.id
         if listedID != id { listedID = id }
         guard chrome != palette else { return }
-        if playerOpen || !greeted { chrome = palette } else { withAnimation(.easeInOut(duration: 0.2)) { chrome = palette } }       // under the player nobody sees them change; and at launch the mini player, only just arriving, would miss an animated change
+        if playerOpen && Panels.shared.open == nil && !Lift.shared.bare || !greeted { chrome = palette } else { withAnimation(Self.blend) { chrome = palette } }       // under the player nobody sees them change; and at launch the mini player, only just arriving, would miss an animated change
         if let data = try? JSONEncoder().encode(palette) { UserDefaults.standard.set(data, forKey: "palette-3") }       // so the next launch opens in these colours at once
     }
 
@@ -237,6 +241,8 @@ final class AppModel {
         if Trial.has("-ending") { Task { await Player.shared.trialEnding() } }
         if Trial.has("-car") { Task { await CarScene.trial() } }
         if Trial.has("-equaliser") { Panels.shared.show(.equaliser) }
+        if Trial.has("-crescendo") { Task { try? await Task.sleep(for: .seconds(3)); Player.shared.trialCrescendo() } }
+        if Trial.has("-next") { Task { try? await Task.sleep(for: .seconds(5)); Player.shared.step(1) } }
         if Trial.has("-lyrics") { Task { try? await Task.sleep(for: .seconds(2)); Lyrics.shared.open = true } }
         if Trial.has("-page"), let keys = path.last?.keys, let n = Library.shared.node(keyPath: keys) {          // the page it opened on, playing: scrolled to its middle, or (-up) with the player over it
             Player.shared.level = 0                          // nobody asked to hear it

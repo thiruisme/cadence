@@ -37,7 +37,8 @@ final class SleepTimer {
     func withSong() { off(); afterSong = true; Player.shared.stopsAfterSong() }
     func off() {
         task?.cancel(); task = nil
-        ends = nil; afterSong = false
+        ends = nil
+        if afterSong { afterSong = false; Player.shared.stopsAfterSong() }          // the next song may follow again
         Player.shared.level = 1
     }
 

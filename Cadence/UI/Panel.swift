@@ -116,7 +116,7 @@ private struct PanelView: View {
         case .queued(let i): if let t = player.queued(i) { song(t, queueOffers(i, t)) }
         case .page(let n): PageChoices(node: n, foot: foot)
         case .sleep: SleepChoice(foot: foot)
-        case .equaliser: EqualiserPanel(foot: foot)
+        case .equaliser: CrescendoPanel(above: above, foot: foot, high: high)
         case .icon: IconChoice(foot: foot)
         case .listens: ListenBrainzChoice(foot: foot, high: high)
         case .privacy: PrivacyNote(foot: foot)
@@ -144,6 +144,7 @@ private struct PanelView: View {
                 PanelHead(name: t.title, note: t.artistName, inks: p) { CoverTile(track: t, name: t.albumName, side: $0) }
                 slabs(rows, p)
             }
+            .animation(AppModel.blend, value: p)
         }
     }
     /// No two slabs that touch are of one colour.
@@ -203,7 +204,7 @@ private struct PanelView: View {
                      label: s.afterSong ? "Sleeps after this song" : s.isOn ? "Sleeps in \(Int((s.left / 60).rounded(.up))) minutes" : nil) { panels.show(.sleep) }
     }
     private var lyrics: Offer { Offer(title: "Lyrics", symbol: "quote.opening") { Lyrics.shared.open = true } }
-    private var equaliser: Offer { Offer(title: "Equaliser", symbol: "slider.vertical.3") { panels.show(.equaliser) } }
+    private var equaliser: Offer { Offer(title: "Crescendo", symbol: "slider.vertical.3", label: "Crescendo equaliser") { panels.show(.equaliser) } }
     private func playlist(_ n: Node) -> [Offer] {
         [Offer(title: "Rename", symbol: "pencil") { panels.show(.name(n.key, n.allTracks)) }, Offer(title: "Delete", symbol: "trash.fill") { panels.show(.delete(n.key)) }]
     }

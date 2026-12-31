@@ -1,8 +1,8 @@
-// Tone — how a song is made to sound: as loud as the one before it, and through the equaliser.
+// Tone — how loud a song is made when Crescendo is off, and how loud songs are.
 //
 // Most of the time none of this is in the way of the sound. A song that is too loud is only turned down, which the player does by
-// itself. Only when the equaliser is on, or a quiet song has to be made louder, does its sound go through the few lines of
-// arithmetic in `ToneTap`: that keeps the app awake while it plays, so it is taken out again as soon as nobody needs it.
+// itself. Only when a quiet song has to be made louder does its sound go through the few lines of arithmetic in `ToneTap`: that keeps
+// the app awake while it plays, so it is taken out again as soon as nobody needs it. With Crescendo on, the deck does all of this.
 
 import AVFoundation
 import Accelerate
@@ -10,65 +10,19 @@ import MediaToolbox
 import Observation
 import os
 
-// ---------- The equaliser ----------
-
-@MainActor @Observable
-final class Equaliser {
-    static let shared = Equaliser()
-    nonisolated static let most = 12                                     // up and down, in decibels
-    nonisolated static let pitches: [Double] = [60, 150, 350, 800, 1800, 4000, 8000, 14000]
-    static let names = ["60", "150", "350", "800", "1.8K", "4K", "8K", "14K"]
-    static let curves: [(name: String, bands: [Int])] = [
-        ("Bass", [7, 5, 2, 0, 0, 0, 1, 1]), ("Warm", [3, 4, 3, 1, 0, -1, -2, -3]), ("Voice", [-4, -2, 0, 3, 4, 3, 1, 0]),
-        ("Bright", [-1, -1, 0, 0, 1, 3, 5, 6]), ("Speaker", [-6, 1, 4, 2, 1, 2, 3, 2])]          // the last for a small loudspeaker
-
-    private(set) var on = UserDefaults.standard.bool(forKey: "equaliser")
-    private(set) var bands: [Int] = {
-        let b = UserDefaults.standard.array(forKey: "equaliserBands") as? [Int] ?? []
-        return b.count == Equaliser.pitches.count ? b.map { max(-Equaliser.most, min(Equaliser.most, $0)) } : curves[0].bands
-    }()
-    /// Which of the ready ones it is; nil: one drawn by hand.
-    var curve: Int? { Self.curves.firstIndex { $0.bands == bands } }
-    /// What is to be done to the sound; nil: nothing.
-    var inUse: [Int]? { on && bands.contains { $0 != 0 } ? bands : nil }
-
-    func turn(_ o: Bool) { on = o; changed() }
-    func set(_ b: [Int]) { bands = b; on = true; changed() }
-    private func changed() {
-        if !Trial.on { UserDefaults.standard.set(on, forKey: "equaliser"); UserDefaults.standard.set(bands, forKey: "equaliserBands") }
-        Player.shared.retune()
-    }
-
-    /// The filters for a curve, as they are written in every textbook: a shelf at either end, hills and valleys between.
-    nonisolated static func filters(_ bands: [Int], rate: Double) -> [Filter] {
-        bands.indices.compactMap { i in
-            guard bands[i] != 0, pitches[i] < rate * 0.45 else { return nil }
-            let a = pow(10, Double(bands[i]) / 40), last = i == bands.count - 1, w = 2 * Double.pi * (i == 0 ? 90 : last ? 10_000 : pitches[i]) / rate, c = cos(w)
-            if i == 0 || last {
-                let s = i == 0 ? 1.0 : -1, al = sin(w) / 2 * 2.0.squareRoot(), r = 2 * a.squareRoot() * al, n = (a + 1) + s * (a - 1) * c + r
-                return Filter(b0: a * ((a + 1) - s * (a - 1) * c + r) / n, b1: s * 2 * a * ((a - 1) - s * (a + 1) * c) / n, b2: a * ((a + 1) - s * (a - 1) * c - r) / n,
-                              a1: -s * 2 * ((a - 1) + s * (a + 1) * c) / n, a2: ((a + 1) + s * (a - 1) * c - r) / n)
-            }
-            let al = sin(w) / (2 * 1.1), n = 1 + al / a
-            return Filter(b0: (1 + al * a) / n, b1: -2 * c / n, b2: (1 - al * a) / n, a1: -2 * c / n, a2: (1 - al / a) / n)
-        }
-    }
-    struct Filter: Sendable { var b0, b1, b2, a1, a2: Double }
-}
-
 // ---------- In the way of the sound ----------
 
 /// What is done to one song's sound on its way out. The settings come from the main thread, the sound on one that must never wait.
 final class ToneTap: @unchecked Sendable {
-    private struct Wish { var bands: [Int]?, gain: Float = 1, serial = 0 }
+    private struct Wish { var gain: Float = 1, serial = 0 }
     private let wish = OSAllocatedUnfairLock(initialState: Wish())
     // From here on only for the thread the sound is on.
-    private var filters: [Equaliser.Filter] = [], memory = [Double](repeating: 0, count: 2 * 8 * 8), serial = -1, bands: [Int]?
+    private var serial = -1
     private var rate = 44100.0, plain = false, apart = true
     private var gain: Float = -1, want: Float = 1
     private var held: Float = 1                                          // how far it is turned down so that nothing goes over the top
 
-    func set(_ bands: [Int]?, gain: Float) { wish.withLock { $0.bands = bands; $0.gain = gain; $0.serial += 1 } }
+    func set(gain: Float) { wish.withLock { $0.gain = gain; $0.serial += 1 } }
 
     static func mix(for track: AVAssetTrack, _ tone: ToneTap) -> AVAudioMix? {
         var calls = MTAudioProcessingTapCallbacks(version: kMTAudioProcessingTapCallbacksVersion_0, clientInfo: Unmanaged.passRetained(tone).toOpaque(),
@@ -78,7 +32,7 @@ final class ToneTap: @unchecked Sendable {
             unprepare: nil,
             process: { tap, frames, _, list, got, flags in
                 guard MTAudioProcessingTapGetSourceAudio(tap, frames, list, flags, nil, got) == noErr else { return }
-                Unmanaged<ToneTap>.fromOpaque(MTAudioProcessingTapGetStorage(tap)).takeUnretainedValue().work(UnsafeMutableAudioBufferListPointer(list), got.pointee, fresh: flags.pointee & kMTAudioProcessingTapFlag_StartOfStream != 0)
+                Unmanaged<ToneTap>.fromOpaque(MTAudioProcessingTapGetStorage(tap)).takeUnretainedValue().work(UnsafeMutableAudioBufferListPointer(list), got.pointee)
             })
         var tap: MTAudioProcessingTap?
         guard MTAudioProcessingTapCreate(kCFAllocatorDefault, &calls, kMTAudioProcessingTapCreationFlag_PreEffects, &tap) == noErr, let tap else { return nil }
@@ -94,37 +48,19 @@ final class ToneTap: @unchecked Sendable {
         apart = f.mFormatFlags & kAudioFormatFlagIsNonInterleaved != 0
     }
 
-    private func work(_ list: UnsafeMutableAudioBufferListPointer, _ frames: CMItemCount, fresh: Bool) {
+    private func work(_ list: UnsafeMutableAudioBufferListPointer, _ frames: CMItemCount) {
         guard plain, frames > 0 else { return }
         if let w = wish.withLockIfAvailable({ $0 }), w.serial != serial {
-            if serial < 0 || w.bands != bands { bands = w.bands; filters = w.bands.map { Equaliser.filters($0, rate: rate) } ?? [] }
             serial = w.serial; want = w.gain
             if gain < 0 { gain = want }                                  // the first of it: nothing to come from
         }
-        if fresh { for i in memory.indices { memory[i] = 0 } }
-        var c = 0, top: Float = 0
-        memory.withUnsafeMutableBufferPointer { m in
-            for b in list {
-                guard let data = b.mData?.assumingMemoryBound(to: Float.self) else { continue }
-                let across = apart ? 1 : Int(b.mNumberChannels), n = min(frames, Int(b.mDataByteSize) / 4 / across)
-                for k in 0..<across {
-                    guard c < 8 else { break }                           // more than eight channels: the rest goes out as it is
-                    for (i, f) in filters.enumerated() {
-                        var z1 = m[(c * 8 + i) * 2], z2 = m[(c * 8 + i) * 2 + 1], p = data + k
-                        for _ in 0..<n {
-                            let x = Double(p.pointee), y = f.b0 * x + z1
-                            z1 = f.b1 * x - f.a1 * y + z2; z2 = f.b2 * x - f.a2 * y
-                            p.pointee = Float(y); p += across
-                        }
-                        m[(c * 8 + i) * 2] = z1.isFinite && abs(z1) > 1e-15 ? z1 : 0; m[(c * 8 + i) * 2 + 1] = z2.isFinite && abs(z2) > 1e-15 ? z2 : 0
-                    }
-                    var peak: Float = 0
-                    vDSP_maxmgv(data + k, across, &peak, vDSP_Length(n)); top = max(top, peak)
-                    c += 1
-                }
-            }
+        var top: Float = 0
+        for b in list {
+            guard let data = b.mData?.assumingMemoryBound(to: Float.self) else { continue }
+            var peak: Float = 0
+            vDSP_maxmgv(data, 1, &peak, vDSP_Length(min(frames * (apart ? 1 : Int(b.mNumberChannels)), Int(b.mDataByteSize) / 4))); top = max(top, peak)
         }
-        // What the filters have pushed over the top is not cut off: the whole song is turned down at once as far as it takes, and comes back very slowly.
+        // What goes over the top is not cut off: the whole song is turned down at once as far as it takes, and comes back very slowly.
         let before = gain * held, loudest = top * max(gain, want), least = loudest > 0.98 ? 0.98 / loudest : 1
         held = min(least, held * Float(pow(10, 0.6 / 20 * Double(frames) / rate)))
         let after = want * held

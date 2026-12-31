@@ -12,7 +12,7 @@ struct SettingsPage: View {
     private let discs = DiscStyle.shared
     private let output = Output.shared
     private let even = EvenVolume.shared
-    private let tone = Equaliser.shared
+    private let tone = Sound.shared
     private let lyrics = Lyrics.shared
     private let app = AppModel.shared
     private let player = Player.shared
@@ -73,10 +73,15 @@ struct SettingsPage: View {
             TimelineView(.periodic(from: .now, by: sleep.ends == nil ? 3600 : 15)) { _ in
                 opens("Sleep timer", sleep.afterSong ? "After this song" : sleep.isOn ? "\(max(1, Int((sleep.left / 60).rounded(.up)))) min left" : "Off", p, line) { panels.show(.sleep) }
             }
-            opens("Equaliser", tone.on ? tone.curve.map { Equaliser.curves[$0].name } ?? "Custom" : "Off", p, line) { panels.show(.equaliser) }
+            opens("Crescendo equaliser", tone.on ? tone.title : "Off", p, line) { panels.show(.equaliser) }
+            if tone.on { row("Crescendo headroom", String(format: "%g dB", tone.room), p, line) {
+                HStack(spacing: 0) { ForEach([-1.0, 1], id: \.self) { d in
+                    Button { tone.leave(room: tone.room + d); Haptics.shared.play(.tick) } label: { sign(d < 0 ? "minus" : "plus", p).frame(width: 40, height: line).contentShape(.rect) }.buttonStyle(Pressed(shrink: true)).accessibilityLabel(d < 0 ? "Less headroom" : "More headroom")
+                } }
+            } }
             toggle("Even out song volume", even.on, p, line) { even.turn(!even.on) }
             toggle("Show lyrics", lyrics.on, p, line) { lyrics.on.toggle() }
-            OutputButton { row("Playing on", output.name, p, line) { sign("chevron.right", p) } }.buttonStyle(Pressed())
+            OutputButton { row("Playing on", tone.on && output.rate > 0 ? "\(output.name), \(String(format: "%g", (output.rate / 10).rounded() / 100)) kHz" : output.name, p, line) { sign("chevron.right", p) } }.buttonStyle(Pressed())
             toggle("Show device in player", output.shown, p, line) { output.shown.toggle() }
         }
     }
@@ -164,14 +169,14 @@ struct SettingsPage: View {
     private func toggle(_ title: String, _ on: Bool, _ p: Palette, _ line: CGFloat, act: @escaping () -> Void) -> some View {
         pressed(title, act: act) { row(title, "", p, line) { Switch(on: on, inks: p) } }.accessibilityValue(on ? "On" : "Off").accessibilityAddTraits(.isToggle)
     }
+}
 
-    /// A switch with hard edges: filled and to the right is on.
-    private struct Switch: View {
-        let on: Bool, inks: Palette
-        var body: some View {
-            Rectangle().fill(on ? inks.base : inks.pale.opacity(0.22)).frame(width: 54, height: 30)
-                .overlay(alignment: on ? .trailing : .leading) { Rectangle().fill(on ? (inks.poster[3].contrast(inks.poster[0]) > 1.8 ? inks.pale : inks.ink) : inks.pale.opacity(0.7)).frame(width: 24, height: 24).padding(3) }
-                .animation(.snappy(duration: 0.14), value: on)
-        }
+/// A switch with hard edges: filled and to the right is on.
+struct Switch: View {
+    let on: Bool, inks: Palette
+    var body: some View {
+        Rectangle().fill(on ? inks.base : inks.pale.opacity(0.22)).frame(width: 54, height: 30)
+            .overlay(alignment: on ? .trailing : .leading) { Rectangle().fill(on ? (inks.poster[3].contrast(inks.poster[0]) > 1.8 ? inks.pale : inks.ink) : inks.pale.opacity(0.7)).frame(width: 24, height: 24).padding(3) }
+            .animation(.snappy(duration: 0.14), value: on)
     }
 }

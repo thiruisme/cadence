@@ -62,7 +62,7 @@ Tamil and Japanese titles can be typed in Latin letters: `mazhai` finds மழ�
 - Sort by year, title, artist, length or date added, with a scrubber on long lists
 - Lyrics from the song's tags, or from an `.lrc` or `.txt` file with the same name beside it. Timed lyrics follow the song; tap a line to go to it
 - Even volume: songs and albums play at about the same loudness
-- Equaliser with 8 bands and 5 presets
+- Crescendo, an equaliser that can be switched off: 1 to 31 bands, 9 presets and your own. It can cancel the sound of 6,033 headphones and imitate another one, use a target curve such as Harman or diffuse field, or read a curve from a file
 - The player shows which device the sound comes out of. Tap it to pick another
 - Home Screen widget
 - CarPlay screens. They need a CarPlay entitlement from Apple, so they are only on in Simulator builds
@@ -97,6 +97,6 @@ Needs Xcode 26 and iOS 26. No dependencies.
 
 ## Licence
 
-[MIT](LICENSE). The fonts, Coiny, Oi and Mochiy Pop P One, are under the [SIL Open Font License](Cadence/Fonts).
+[MIT](LICENSE). The fonts, Coiny, Oi and Mochiy Pop P One, are under the [SIL Open Font License](Cadence/Fonts). The headphone corrections come from [AutoEq](https://github.com/jaakkopasanen/AutoEq) by Jaakko Pasanen, under the [MIT licence](Cadence/Sounds/AutoEq-LICENSE.txt).
 
 The songs and artists in the screenshots are fictional. [Privacy policy](PRIVACY.md).
