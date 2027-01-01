@@ -159,6 +159,17 @@ for type in Services.all {
 }
 func finish() -> Never { print(bad == 0 ? "ALL GOOD" : "\(bad) BAD"); exit(bad == 0 ? 0 : 1) }
 
+/// Whether everybody with an account on the server sees this list; nil if it does not say.
+@MainActor func open(_ h: Host, _ list: String) async -> Bool? {
+    func all(_ d: Any) -> [String: Any] { d as? [String: Any] ?? [:] }
+    func ask(_ w: Wire, _ r: URLRequest) async -> [String: Any] { all((try? await w.data(r).0).flatMap { try? JSONSerialization.jsonObject(with: $0) } as Any) }
+    if let j = h.service as? Jellyfin { return await ask(j.wire, j.wire.request("/Playlists/\(Wire.part(list))"))["OpenAccess"] as? Bool }
+    let w = Wire(h.account.addresses[0], trusted: h.account.trusted); defer { w.close() }
+    let r = w.request("/rest/getPlaylist.view", [("u", h.account.user), ("t", h.secret.token), ("s", h.secret.salt), ("v", "1.16.1"), ("c", "checks"), ("f", "json"), ("id", list)])
+    let l = all(all(await ask(w, r)["subsonic-response"] as Any)["playlist"] as Any)
+    return l["id"] == nil ? nil : l["public"] as? Bool ?? false          // Navidrome only says it of those that are public
+}
+
 /// What is asked and told, of every kind.
 if what == "asks" {
     for h in hosts { print("asked and told:", h.name); let s = h.service, all = h.all
@@ -170,12 +181,13 @@ if what == "asks" {
         try await s.tell(.love(a, false)); try await s.tell(.love(b, false)); check(Set(try await s.catalogue(all) { _ in }.loved) == before.subtracting([a, b]), "and no longer")
         let p = try await s.make("மழை / 夜 & co", [a, b, d]); func now() async throws -> RemoteList? { try await s.catalogue(all) { _ in }.lists.first { $0.id == p } }
         var n = try await now(); check(n?.songs == [a, b, d] && n?.name == "மழை / 夜 & co", "a list is made")
+        var seen = await open(h, p); check(seen == false, "nobody else sees it: \(seen.map { !$0 ? "no" : "everybody does" } ?? "it does not say")")
         try await s.tell(.arrange([d, a, b], list: p)); n = try await now(); check(n?.songs == [d, a, b], "arranged")
         try await s.tell(.remove([a], list: p)); n = try await now(); check(n?.songs == [d, b], "one taken out")
         try await s.tell(.add([a, b], list: p)); n = try await now(); check(n?.songs == [d, b, a], "one added, none twice \(n?.songs.map { [a: "a", b: "b", d: "d"][$0] ?? "?" } ?? ["no list"])")
         // Again and again, one straight after the other: nothing may be lost between them.
         var wrong = 0, want = [d, b, a]; for i in 0..<15 { let x = [a, b, d][i % 3]; try await s.tell(.remove([x], list: p)); try await s.tell(.add([x], list: p)); want.removeAll { $0 == x }; want.append(x); if try await now()?.songs != want { wrong += 1; want = try await now()?.songs ?? [] } }; await rest(1); if try await now()?.songs != want { wrong += 100 }; check(wrong == 0, "thirty changes in a row, \(wrong) wrong")
-        try await s.tell(.rename(list: p, "Other")); n = try await now(); check(n?.name == "Other" && n?.songs.count == 3, "renamed")
+        try await s.tell(.rename(list: p, "Other")); n = try await now(); check(n?.name == "Other" && n?.songs.count == 3, "renamed"); seen = await open(h, p); check(seen == false, "and nobody else after all of that: \(seen.map { !$0 ? "no" : "everybody does" } ?? "it does not say")")
         try await s.tell(.remove([a, b, d], list: p)); n = try await now(); check(n?.songs == [], "emptied")
         try await s.tell(.drop(list: p)); n = try await now(); check(n == nil, "gone")
         try await s.tell(.began(a)); try await s.tell(.played(a, at: Date.now.timeIntervalSince1970 - 100)); check(true, "played")

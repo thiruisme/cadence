@@ -212,7 +212,8 @@ struct Jellyfin: MusicService {
     func make(_ name: String, _ songs: [String]) async throws -> String {
         struct New: Decodable { var Id: String }
         var r = wire.request("/Playlists", method: "POST")
-        r.httpBody = try JSONSerialization.data(withJSONObject: ["Name": name, "Ids": songs, "UserId": user, "MediaType": "Audio"]); r.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        // Left out, IsPublic counts as yes, and everybody with an account there would see the list.
+        r.httpBody = try JSONSerialization.data(withJSONObject: ["Name": name, "Ids": songs, "UserId": user, "MediaType": "Audio", "IsPublic": false]); r.setValue("application/json", forHTTPHeaderField: "Content-Type")
         do { return try JSONDecoder().decode(New.self, from: await wire.data(r).0).Id } catch is DecodingError { throw StreamError.odd }
     }
 }
