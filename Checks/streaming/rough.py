@@ -1,8 +1,9 @@
 # A bad line: rough.py <listen> <to> ; control through /_ctl?rate=KBps&cut=bytes&down=seconds&lag=ms
 # fake=1: somebody else is at this address, who says yes to everything and writes down all that is sent. need=1: songs only with a key.
+# lead=1: it sends everybody on to the server by another name of this machine, as if it were another host; lead=2: to another port of the same host.
 # gone=1: no song is there any more. short=bytes: songs are made as they go, without a word on their length, and end there.
 import asyncio,sys,time,urllib.parse
-L,T=int(sys.argv[1]),int(sys.argv[2]); c=dict(rate=0,cut=0,down=0.0,lag=0,fake=0,need=0,gone=0,short=0); log=[]
+L,T=int(sys.argv[1]),int(sys.argv[2]); c=dict(rate=0,cut=0,down=0.0,lag=0,fake=0,need=0,gone=0,short=0,lead=0); log=[]
 SAYS={'/System/Info/Public':b'{"ServerName":"Other","Version":"12.4","ProductName":"Jellyfin Server","Id":"0123456789abcdef0123456789abcdef"}'}
 YES=b'{"subsonic-response":{"status":"ok","version":"1.16.1","type":"navidrome","serverVersion":"0.66.0","openSubsonic":true}}'
 async def one(r,w):
@@ -16,6 +17,9 @@ async def one(r,w):
             if 'clear' in q: log.clear()
             w.write(b'HTTP/1.1 200 OK\r\nContent-Length: %d\r\nConnection: close\r\n\r\n'%len(b)+b); await w.drain(); return
         if time.time()<c['down']: log.append('(nobody there)'); return
+        if c['lead']:
+            log.append('LEAD '+head.decode(errors='replace').replace('\r\n',' | '))
+            w.write(b'HTTP/1.1 302 Found\r\nLocation: http://%s:%d%s\r\nContent-Length: 0\r\nConnection: close\r\n\r\n'%(b'localhost' if c['lead']==1 else b'127.0.0.1',T,line.split()[1].encode())); await w.drain(); return
         if c['lag']: await asyncio.sleep(c['lag']/1000)
         rng=[h.decode() for h in head.split(b'\r\n') if h.lower().startswith(b'range')]
         keyed=any(h.lower().startswith(b'authorization') and b'Token=' in h for h in head.split(b'\r\n'))

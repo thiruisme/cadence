@@ -409,6 +409,13 @@ if what == "doors" { for h in hosts where env["ONLY"].map({ $0 == h.name }) ?? t
         line(h.bad, "clear=1"); s.keep([(v.id, h.all.songs[27].id)], true); await until(10) { desk.store.isKept(v.id, h.all.songs[27].id) }; l = line(h.bad, "clear=1").filter { $0.contains("/Audio/") }; check(desk.store.isKept(v.id, h.all.songs[27].id) && !l.isEmpty && !l.contains { $0.contains("KEY") }, "a song to keep comes without the key")
         line(h.bad, "need=1"); s.keep([(v.id, h.all.songs[28].id)], true); await until(15) { desk.store.isKept(v.id, h.all.songs[28].id) }; l = line(h.bad, "clear=1&need=0").filter { $0.contains("/Audio/") }; check(desk.store.isKept(v.id, h.all.songs[28].id) && l.last?.contains("KEY") == true, "and with it where the server wants it: \(l.count) questions")
     }
-    s.leave(v); await rest(1.5); check(s.servers.isEmpty, "signed out")
+    // Signing out tells the server, but not over an open line nobody has agreed to.
+    Wire.pretend.withLock { _ = $0.insert(h.bad) }; go("station"); await until(5) { v.mood == .open(here) }; await rest(0.5); line(h.bad, "clear=1")
+    s.leave(v); await rest(2); l = line(h.bad, "clear=1"); Wire.pretend.withLock { $0 = [] }; check(s.servers.isEmpty && told(l) == 0 && !l.isEmpty, "signed out in a station: \(told(l)) of \(l.count) questions had what opens it")
+    // An address that sends us on. To another host the listener has to say yes, as the password would go there.
+    let straight = places[h.name]!.straight; line(h.bad, "lead=1"); var led: [Found] = []
+    for typed in ["http://127.0.0.1:\(h.bad)", "127.0.0.1:\(h.bad)"] { do { let f = try await Finder.look(typed); check(false, "\(typed) was led to \(f.url), and nobody is asked") } catch StreamError.elsewhere(let f) { led.append(f) } catch { check(false, "led on: \(error)") } }
+    check(led.count == 2 && led.allSatisfy { $0.url.absoluteString == "http://localhost:\(straight)" && $0.kind == h.name }, "led to another host: asked first, \(led.map(\.url.absoluteString))")
+    line(h.bad, "lead=2"); let near = try? await Finder.look("http://127.0.0.1:\(h.bad)"); check(near?.url.absoluteString == "http://127.0.0.1:\(straight)", "led to another port of the same one: followed"); line(h.bad, "clear=1&lead=0")
 }
 print("no such part:", what); exit(2)

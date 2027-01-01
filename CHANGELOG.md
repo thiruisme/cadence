@@ -8,7 +8,7 @@
 - Songs from [Jellyfin](https://jellyfin.org) and [Navidrome](https://www.navidrome.org) servers, in the same lists as the songs on the device.
 - Several servers at once. A song that is on more than one is shown once.
 - Servers on the same network are found. Jellyfin can also be signed in to with Quick Connect.
-- Cadence asks before it uses a certificate it does not know, an unencrypted address over the internet, or a server that cannot show it is the one you signed in to.
+- Cadence asks before it uses a certificate it does not know, an unencrypted address over the internet, an address that leads to a server somewhere else, or a server that cannot show it is the one you signed in to.
 - Favourites, playlists, lyrics and covers come from the server. Changes to favourites and playlists are sent back to it.
 - New playlists can be made on a server. On Jellyfin they are private.
 - What you play is reported to the server it came from.

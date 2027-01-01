@@ -26,6 +26,7 @@ struct ServerEntry: View {
     @State private var found: Found?
     @State private var near: [Found] = []
     @State private var doubt: (certificate: Data, address: String)?
+    @State private var led: Found?                          // the address leads to this one, on another host
     @State private var unsure: Found?                       // it does not show that it is the server it is to be another address of
     @State private var user = ""
     @State private var password = ""
@@ -39,7 +40,7 @@ struct ServerEntry: View {
     private var title: String {
         if let trouble { return trouble }
         if doubt != nil { return "Unknown certificate" }
-        if unsure != nil { return "Is it yours?" }
+        if led != nil || unsure != nil { return "Is it yours?" }
         if let found { return busy ? "Signing in" : found.name }
         return busy ? "Looking" : to == nil ? "Music server" : "Another address"
     }
@@ -57,11 +58,12 @@ struct ServerEntry: View {
             .padding(16).frame(maxWidth: .infinity).frame(height: min(168, max(84, high - 280)))
             .background(top.color)
             .accessibilityElement(children: .combine).accessibilityLabel(title).accessibilityAddTraits(.isHeader)
-            if let doubt { question(p, doubt) } else if let unsure { question(p, unsure) } else if found != nil { person(p) } else { place(p) }
+            if let doubt { question(p, doubt) } else if let led { question(p, led, led: true) } else if let unsure { question(p, unsure) } else if found != nil { person(p) } else { place(p) }
         }
         .allowsHitTesting(!busy)
         .animation(.snappy(duration: 0.18), value: found)
         .animation(.snappy(duration: 0.18), value: doubt?.certificate)
+        .animation(.snappy(duration: 0.18), value: led)
         .animation(.snappy(duration: 0.18), value: unsure)
         .onDisappear { work?.cancel() }                     // put away: what comes of it now opens nothing any more
         .onAppear { if let again { found = again; user = to?.account.user ?? "" } }
@@ -108,6 +110,7 @@ struct ServerEntry: View {
             defer { busy = false }
             do { await take(try await Finder.look(a, trusted: trusted)) }
             catch StreamError.unknown(let c, _) { doubt = (c, a) }
+            catch StreamError.elsewhere(let f) { guard !Task.isCancelled else { return }; led = f }
             catch { guard !Task.isCancelled else { return }; trouble = words(error); Haptics.shared.play(.edge) }
         }
     }
@@ -150,11 +153,11 @@ struct ServerEntry: View {
         }
     }
 
-    @ViewBuilder private func question(_ p: Palette, _ f: Found) -> some View {
-        Unproved(url: f.url, kind: f.kindName)
+    @ViewBuilder private func question(_ p: Palette, _ f: Found, led on: Bool = false) -> some View {
+        Unproved(url: f.url, kind: f.kindName, led: on)
         HStack(spacing: 0) {
-            Slab(title: "It is mine", symbol: "checkmark", ground: p.poster[3], type: p.over(p.poster[3]), foot: foot) { unsure = nil; if let to { use(f, to, sure: true) } }
-            Slab(title: "Cancel", symbol: "xmark", ground: p.poster[1], type: p.over(p.poster[1]), foot: foot) { unsure = nil }
+            Slab(title: "It is mine", symbol: "checkmark", ground: p.poster[3], type: p.over(p.poster[3]), foot: foot) { if on { led = nil; work = Task { await take(f) } } else { unsure = nil; if let to { use(f, to, sure: true) } } }
+            Slab(title: "Cancel", symbol: "xmark", ground: p.poster[1], type: p.over(p.poster[1]), foot: foot) { led = nil; unsure = nil }
         }
     }
 
@@ -214,12 +217,19 @@ struct ServerEntry: View {
 /// Why there is a question about an address at all.
 private struct Unproved: View {
     let url: URL, kind: String
-    var open = false
+    var open = false, led = false
+    /// Without a name in front of the host, which could be taken for it.
+    private var place: String { var c = URLComponents(url: url, resolvingAgainstBaseURL: false); c?.user = nil; c?.password = nil; return c?.string ?? url.absoluteString }
+    private var why: String {
+        if open { return "This address is not encrypted. Others in this network could read your sign-in." }
+        if led { return "The address you entered leads here. " + (url.scheme == "https" ? "This server would get your sign-in." : "The line is not encrypted, and this server would get your sign-in.") }
+        return "\(kind) answers here, but could not show that it is your server. " + (url.scheme == "https" ? "It would get your sign-in." : "The line is not encrypted, and it would get your sign-in.")
+    }
     var body: some View {
         let p = AppModel.shared.chrome, ground = p.poster[4], type = p.over(ground).color
         VStack(alignment: .leading, spacing: 8) {
-            Text(url.absoluteString).font(.note(14.5, .bold)).lineLimit(1).truncationMode(.middle)
-            Text(open ? "This address is not encrypted. Others in this network could read your sign-in." : "\(kind) answers here, but could not show that it is your server. " + (url.scheme == "https" ? "It would get your sign-in." : "The line is not encrypted, and it would get your sign-in.")).font(.note(14.5, .medium))
+            Text(place).font(.note(14.5, .bold)).lineLimit(led ? 5 : 1).truncationMode(.middle)
+            Text(why).font(.note(14.5, .medium))
         }
         .foregroundStyle(type).fixedSize(horizontal: false, vertical: true)
         .padding(16).frame(maxWidth: .infinity, alignment: .leading).background(ground.color)

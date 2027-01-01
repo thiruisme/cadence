@@ -35,7 +35,7 @@ enum Finder {
             for try await (i, a) in group {
                 answers[i] = a
                 // As soon as all before it have said no.
-                for k in all.indices { guard let r = answers[k] else { break }; if case .success(let f) = r { group.cancelAll(); return f }; if case .failure(.unknown) = r { group.cancelAll(); return try r.get() } }
+                for k in all.indices { guard let r = answers[k] else { break }; if case .success(let f) = r { group.cancelAll(); return f }; if case .failure(let e) = r, e.asks { group.cancelAll(); throw e } }
             }
             let faults = all.indices.compactMap { k -> StreamError? in if case .failure(let e)? = answers[k] { e } else { nil } }
             throw faults.first { $0 != .unreachable } ?? .unreachable
@@ -43,6 +43,7 @@ enum Finder {
     }
 
     /// Who is there. Every kind we know is asked for at once.
+    /// One that the address only leads to, on another host, is not simply taken: whoever can answer in the server's place could send a password anywhere that way.
     static func ask(_ u: URL, trusted: Data? = nil, patience: Double = 7) async throws -> Found {
         let w = Wire(u, trusted: trusted, patience: patience)
         defer { w.close() }
@@ -50,7 +51,11 @@ enum Finder {
             for (i, s) in Services.all.enumerated() { g.addTask { do { return (i, .success(try await s.meet(w))) } catch { return (i, .failure(error as? StreamError ?? .unreachable)) } } }
             return await g.reduce(into: [(Int, Result<Found?, StreamError>)]()) { $0.append($1) }
         }.sorted { $0.0 < $1.0 }.map(\.1)
-        for case .success(let f?) in said { var f = f; f.trusted = trusted; return f }
+        for case .success(let f?) in said {
+            var f = f; f.trusted = trusted
+            guard f.url.host()?.lowercased() == u.host()?.lowercased() else { throw StreamError.elsewhere(f) }
+            return f
+        }
         for case .failure(let e) in said { if case .unknown = e { throw e } }
         throw said.allSatisfy { $0 == .failure(.unreachable) } ? StreamError.unreachable : .odd
     }

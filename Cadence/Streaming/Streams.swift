@@ -462,8 +462,8 @@ final class Streams {
         StreamDesk.shared.forget(id); Self.files.async { CatalogueFile.drop(id) }; StreamWords.forget(id)
         Task {
             await StreamCovers.shared.forget(id)
-            // Its key is made worthless there, if it is there.
-            if let w = service?.wire, w.base.scheme != "https" { var ours = false; if case .ours? = try? await Self.same(s.account, w.base) { ours = true }; w.settle(ours) }
+            // Its key is made worthless there, if it is there, and if the line may be used: it would not be worth showing the key to everybody for that.
+            if let w = service?.wire, w.base.scheme != "https" { let u = w.base; var ours = false; if let x = try? await Self.look(s.account, u), case .ours = x.same { ours = !x.far || mayOpen(s, u) }; w.settle(ours) }
             await service?.leave(); service?.wire.close()
         }
     }

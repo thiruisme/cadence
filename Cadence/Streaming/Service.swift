@@ -92,7 +92,10 @@ enum StreamError: Error, Equatable, Sendable {
     case answer(Int)                      // it answered with an error
     case odd                              // not what was expected: another kind of server, or none
     case unknown(certificate: Data, host: String)          // nobody vouches for its certificate
+    case elsewhere(Found)                 // the address leads to a server on another host, which nobody has said yes to
 
+    /// Only the listener can say how it goes on.
+    var asks: Bool { switch self { case .unknown, .elsewhere: true; default: false } }
     /// Trying again later can help.
     var passing: Bool {
         switch self { case .unreachable: true; case .answer(let c): c == 408 || c == 429 || c >= 500; default: false }
