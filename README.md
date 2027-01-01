@@ -233,6 +233,6 @@ Needs Xcode 26 and iOS 26. No dependencies.
 
 The device frames in the pictures are [Apple's](https://developer.apple.com/design/resources/) and are not covered by the MIT licence.
 
-No account, no ads, no tracking: [privacy policy](PRIVACY.md).
+[Privacy policy](PRIVACY.md)
 
 Found a bug? [Open an issue](https://github.com/thiruisme/cadence/issues).
