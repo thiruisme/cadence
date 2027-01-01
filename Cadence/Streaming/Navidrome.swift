@@ -15,13 +15,15 @@ struct Navidrome: MusicService {
         return Found(kind: kind.id, url: w.place(a, "/rest/ping.view"), name: kind.name, version: i.serverVersion ?? "")
     }
     /// It has no id and would say "yes" to being anybody's. But it signs the addresses of its covers with a word only it knows, opens those to
-    /// everyone, and turns forged ones away: whoever can still show such a cover is the one it came from.
+    /// everyone, and turns forged ones away: whoever can still show such covers is the one they came from. Two of them, as one may be the picture
+    /// every server shows where there is none.
     static func same(_ w: Wire, _ a: Account) async throws -> Same {
-        var said = a.marks.isEmpty
-        for (i, m) in a.marks.enumerated() {
+        var said = !a.marks.contains { signed($0.path) }
+        var right = 0
+        for (i, m) in a.marks.enumerated() where signed(m.path) {
             do {
                 let r = w.request(m.path, [("size", m.size)]), (d, h) = try await w.data(r)
-                if let u = h.url, Wire.same(u, w.base), Data(SHA256.hash(data: d)) == m.print { return .ours(fresh: i == 0) }
+                if let u = h.url, Wire.same(u, w.base), Data(SHA256.hash(data: d)) == m.print { right += 1; if right == 2 { return .ours(fresh: i == 1) } }
                 said = true
             } catch let e as StreamError {
                 switch e { case .gone, .refused, .answer(400), .answer(403): said = true; case .answer: continue; default: throw e }          // it may only be busy
@@ -30,6 +32,8 @@ struct Navidrome: MusicService {
         guard said else { throw StreamError.unreachable }
         return try await there(w) == nil ? .other : .unsure
     }
+    /// An address as it makes them, and nothing else a server might say.
+    private static func signed(_ p: String) -> Bool { p.hasPrefix("/share/img/") && p.utf8.count > 30 && p.utf8.dropFirst(11).allSatisfy { (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || [45, 46, 95].contains($0) } && !p.contains("..") }
     func marks(_ songs: [RemoteSong]) async -> [Mark]? {
         struct Info: Decodable { struct I: Decodable { var smallImageUrl: String? }; var albumInfo: I }
         var albums: [String] = [], seen = Set<String>()
@@ -37,14 +41,15 @@ struct Navidrome: MusicService {
         var out: [Mark] = []
         for a in albums.pieces(max(1, albums.count / 6)).prefix(6).compactMap(\.first) {
             do {
-                guard let t = try await ask("getAlbumInfo2", [("id", a)], Info.self).albumInfo.smallImageUrl, let u = URLComponents(string: t), let at = u.path.range(of: "/share/img/") else { continue }
-                let path = String(u.path[at.lowerBound...]), size = u.queryItems?.first { $0.name == "size" }?.value ?? "300", (d, h) = try await wire.data(wire.request(path, [("size", size)]))
+                guard let t = try await ask("getAlbumInfo2", [("id", a)], Info.self).albumInfo.smallImageUrl, let u = URLComponents(string: t), let at = u.percentEncodedPath.range(of: "/share/img/") else { continue }
+                let path = String(u.percentEncodedPath[at.lowerBound...]); guard Self.signed(path) else { continue }
+                let size = u.queryItems?.first { $0.name == "size" }?.value ?? "300", (d, h) = try await wire.data(wire.request(path, [("size", size)]))
                 if d.count > 200, h.mimeType?.hasPrefix("image") == true { out.append(Mark(path: path, size: size, print: Data(SHA256.hash(data: d)))) }
             } catch StreamError.unreachable { return nil } catch { continue }
         }
-        // The picture every server shows where there is none says nothing: it comes more than once, and one alone cannot be told from it.
-        let count = Dictionary(out.map { ($0.print, 1) }, uniquingKeysWith: +)
-        return count.count < 2 ? [] : Array(out.filter { count[$0.print] == 1 }.prefix(3))
+        // The picture every server shows where there is none says nothing: it comes more than once, or is the only one that is no other server's.
+        let count = Dictionary(out.map { ($0.print, 1) }, uniquingKeysWith: +), own = out.filter { count[$0.print] == 1 }
+        return own.count < 2 ? [] : Array(own.prefix(3))
     }
 
     static func enter(_ f: Found, user: String, password: String) async throws -> (Account, Secret) {

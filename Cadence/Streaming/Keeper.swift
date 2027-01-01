@@ -6,7 +6,7 @@ import os
 final class Keeper: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
     static let shared = Keeper()
     struct Job: Hashable, Sendable { var account: String, song: String }
-    private struct State { var waiting: [Job] = [], easy: Set<Job> = [], going: Set<Job> = [], tries: [Job: Int] = [:], keyed: Set<String> = [], mobile = false, quality = Quality.original, known = false, onEnd: (@Sendable () -> Void)?, news: (@Sendable (Job, Bool) -> Void)? }
+    private struct State { var waiting: [Job] = [], easy: Set<Job> = [], going: Set<Job> = [], tries: [Job: Int] = [:], keyed: Set<String> = [], called: Set<Int> = [], mobile = false, quality = Quality.original, known = false, onEnd: (@Sendable () -> Void)?, news: (@Sendable (Job, Bool) -> Void)? }
     private let state = OSAllocatedUnfairLock(initialState: State())
     private static let most = 12
     private var session: URLSession!
@@ -55,6 +55,19 @@ final class Keeper: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
         if !drop.isEmpty { session.getAllTasks { for t in $0 { if let j = t.taskDescription.flatMap(Self.job)?.0, drop.contains(j) { t.cancel() } } } }
         feed()
     }
+    /// The network is another one. What is under way with a key in it, over an open line, is called back until it is known who answers there.
+    func callBack() {
+        session.getAllTasks { all in
+            for t in all where t.state == .running || t.state == .suspended {
+                guard let (j, q) = t.taskDescription.flatMap(Self.job), let r = t.originalRequest, r.url?.scheme != "https" else { continue }
+                let desk = StreamDesk.shared
+                if r.value(forHTTPHeaderField: "Authorization") == nil, let s = desk.service(j.account), let song = desk.song(j.account, j.song), s.sound(song, q).free { continue }
+                self.state.withLock { s in s.called.insert(t.taskIdentifier); if s.going.remove(j) != nil { s.waiting.insert(j, at: 0) } }
+                t.cancel()
+            }
+            self.feed()
+        }
+    }
     var left: Int { state.withLock { $0.waiting.count + $0.going.count } }
     /// The system has woken the app because of these; it is told when all is put away.
     func onEnd(_ f: @escaping @Sendable () -> Void) { state.withLock { $0.onEnd = f } }
@@ -95,16 +108,18 @@ final class Keeper: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
 
     func urlSession(_ s: URLSession, downloadTask t: URLSessionDownloadTask, didFinishDownloadingTo f: URL) {
         guard let (j, q) = t.taskDescription.flatMap(Self.job), let r = t.response as? HTTPURLResponse else { return }
-        if r.statusCode == 401 { state.withLock { _ = $0.keyed.insert(j.account) } }          // this one wants the key for its songs as well
+        // This one wants the key for its songs as well. Not if it was somebody it had sent us on to.
+        if r.statusCode == 401, let to = r.url, let from = t.originalRequest?.url, Wire.same(to, from) { state.withLock { _ = $0.keyed.insert(j.account) } }
         guard r.statusCode == 200 else { return }
         let size = (try? f.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
         guard size > 0, r.expectedContentLength <= 0 || Int64(size) >= r.expectedContentLength, let h = try? FileHandle(forReadingFrom: f) else { return }
-        let kind = Kinds.of([UInt8]((try? h.read(upToCount: 64)) ?? Data())); try? h.close()
+        let kind = Kinds.of([UInt8]((try? h.read(upToCount: 64)) ?? Data()), q == .original ? StreamDesk.shared.song(j.account, j.song)?.kind ?? "" : ""); try? h.close()
         guard let kind else { return }                                      // a page that says no, for one
         StreamDesk.shared.store.landed(.init(account: j.account, song: j.song, quality: q), from: f, kind: kind, kept: true)
     }
     func urlSession(_ s: URLSession, task t: URLSessionTask, didCompleteWithError e: Error?) {
         guard let (j, _) = t.taskDescription.flatMap(Self.job) else { return }
+        if state.withLock({ $0.called.remove(t.taskIdentifier) }) != nil { return feed() }          // it waits again
         let ok = StreamDesk.shared.store.isKept(j.account, j.song)
         if !ok, (e as NSError?)?.code != NSURLErrorCancelled {
             // Three times, and then not before it is asked for again.

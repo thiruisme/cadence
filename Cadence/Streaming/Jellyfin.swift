@@ -145,7 +145,7 @@ struct Jellyfin: MusicService {
         for p in try await page([("includeItemTypes", "Playlist")] + Self.bare).Items {
             do {
                 let ids = try await ids(p.Id)
-                if !ids.songs.isEmpty || !ids.other { out.append(RemoteList(id: p.Id, name: p.Name ?? "", songs: ids.songs)) }          // one of films is none of ours
+                if !ids.songs.isEmpty || !ids.other { out.append(RemoteList(id: p.Id, name: p.Name ?? "", songs: ids.songs, fixed: ids.other)) }          // one of films is none of ours
             } catch let e as StreamError where !e.passing && e != .refused { continue }
         }
         return out

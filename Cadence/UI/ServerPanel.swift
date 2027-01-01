@@ -211,11 +211,12 @@ struct ServerEntry: View {
 /// Why there is a question about an address at all.
 private struct Unproved: View {
     let url: URL, kind: String
+    var open = false
     var body: some View {
         let p = AppModel.shared.chrome, ground = p.poster[4], type = p.over(ground).color
         VStack(alignment: .leading, spacing: 8) {
             Text(url.absoluteString).font(.note(14.5, .bold)).lineLimit(1).truncationMode(.middle)
-            Text("\(kind) answers here, but could not show that it is your server. " + (url.scheme == "https" ? "It would get your sign-in." : "The line is not encrypted, and it would get your sign-in.")).font(.note(14.5, .medium))
+            Text(open ? "This address goes over the internet and is not encrypted. Others in this network could read your sign-in." : "\(kind) answers here, but could not show that it is your server. " + (url.scheme == "https" ? "It would get your sign-in." : "The line is not encrypted, and it would get your sign-in.")).font(.note(14.5, .medium))
         }
         .foregroundStyle(type).fixedSize(horizontal: false, vertical: true)
         .padding(16).frame(maxWidth: .infinity, alignment: .leading).background(ground.color)
@@ -238,6 +239,7 @@ struct ServerCard: View {
         case .refused: "Signed out by the server"
         case .strange: "Its certificate has changed"
         case .unsure: "Is it yours?"
+        case .open: "Use it here?"
         }
     }
 
@@ -264,10 +266,12 @@ struct ServerCard: View {
                 .foregroundStyle(type).padding(16).frame(maxWidth: .infinity, alignment: .leading).background(ground.color)
                 .accessibilityElement(children: .combine)
                 if case .unsure(let u) = server.mood { Unproved(url: u, kind: a.kindName) }
+                if case .open(let u) = server.mood { Unproved(url: u, kind: a.kindName, open: true) }
                 switch server.mood {
                 case .refused: Slab(title: "Sign in again", symbol: "person.fill", ground: p.poster[1], type: p.over(p.poster[1])) { panels.show(.serverAgain(server.id)) }
                 case .strange(let c): Slab(title: "Trust the new one", symbol: "checkmark", ground: p.poster[1], type: p.over(p.poster[1])) { all.trust(server, c); Haptics.shared.play(.land) }
                 case .unsure: Slab(title: "It is mine", symbol: "checkmark", ground: p.poster[1], type: p.over(p.poster[1])) { all.vouch(server); Haptics.shared.play(.land) }
+                case .open: Slab(title: "Use it here", symbol: "checkmark", ground: p.poster[1], type: p.over(p.poster[1])) { all.vouch(server); Haptics.shared.play(.land) }
                 default: Slab(title: "Check for new songs", symbol: "arrow.clockwise", ground: p.poster[1], type: p.over(p.poster[1])) { all.refresh(server, now: true); Haptics.shared.play(.tick) }
                 }
                 pair(p, foot, ("Add address", "plus", 3, { panels.show(.serverAddress(server.id)) }), ("Sign out", "xmark", 4, { withAnimation(.snappy(duration: 0.18)) { sure = true } }))

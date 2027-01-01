@@ -4,6 +4,7 @@
 // Everything a server has is on this device as a list, so that looking through it needs no network; the list is brought up to date
 // when the app comes to the front, when the network comes back, and when someone asks.
 
+import CryptoKit
 import Foundation
 import Network
 import Observation
@@ -12,7 +13,11 @@ import Observation
 @MainActor @Observable
 final class Server: Identifiable {
     /// strange: its certificate is another one now. unsure: something answers at this address, over an open line, and does not show that it is this server.
-    enum Mood: Equatable { case fine, looking(Double), away, refused, strange(Data), unsure(URL); var isUnsure: Bool { if case .unsure = self { true } else { false } } }
+    /// open: it is this server, but the line to it goes over the internet and is not encrypted, and nobody has said yet that it may be used in this network.
+    enum Mood: Equatable { case fine, looking(Double), away, refused, strange(Data), unsure(URL), open(URL)
+        /// The listener is asked something, and nothing goes out before the answer.
+        var isUnsure: Bool { switch self { case .unsure, .open: true; default: false } }
+    }
     nonisolated let id: String
     fileprivate(set) var account: Account
     fileprivate(set) var mood = Mood.fine { didSet { StreamDesk.shared.set(id, away: isAway); if mood != oldValue { Streams.shared.moved?() } } }
@@ -32,6 +37,8 @@ final class Server: Identifiable {
     @ObservationIgnored fileprivate var choosing: (path: String, task: Task<Void, Never>)?
     @ObservationIgnored fileprivate var round = 0                 // how often its addresses were looked at: only the last one counts
     @ObservationIgnored fileprivate var allowed: (path: String, url: URL)?
+    @ObservationIgnored fileprivate var opened: (path: String, url: URL)?
+    @ObservationIgnored fileprivate var askedIn = ""
     @ObservationIgnored fileprivate var learnt = false
     fileprivate init(_ a: Account) { id = a.id; account = a }
     /// For the checks: what it is known by is something else.
@@ -110,6 +117,7 @@ final class Streams {
             Task { s.albums = await Task.detached { Self.albums(c.songs) }.value }
         }
         wishes()
+        let ids = Set(servers.map(\.id)); Task.detached(priority: .utility) { StreamDesk.shared.store.tidy(ids) }
         StreamDesk.shared.onNews { u, n in Task { @MainActor in Streams.shared.heard(u, n) } }
         guard !servers.isEmpty else { return }
         begin()
@@ -125,9 +133,9 @@ final class Streams {
         monitor.pathUpdateHandler = { p in
             let new = last != p; last = p
             let w: StreamDesk.Way = p.status != .satisfied ? .none : p.isExpensive || p.isConstrained ? .mobile : .free
-            let name = "\(w) " + p.availableInterfaces.map(\.name).joined(separator: ",") + p.gateways.map { "\($0)" }.joined(separator: ",")
-            let place = (p.availableInterfaces.first?.name ?? "") + " " + p.gateways.map { "\($0)" }.sorted().joined(separator: ",")
-            Task { @MainActor in Streams.shared.met(w, name, p.gateways.isEmpty ? "" : place, new) }
+            let spot = Self.spot(p)
+            let name = "\(w) " + spot + p.availableInterfaces.map(\.name).joined(separator: ",") + p.gateways.map { "\($0)" }.joined(separator: ",")
+            Task { @MainActor in Streams.shared.met(w, name, Self.router(p.gateways), spot, new) }
         }
         monitor.start(queue: DispatchQueue(label: "cadence.way", qos: .utility))
         Smart.shared.begin()
@@ -135,6 +143,31 @@ final class Streams {
         if sure { for k in StreamDesk.shared.store.kept where !isKept(k.account, k.song) && !Smart.shared.has(k.account, k.song) { StreamDesk.shared.store.keep(k.account, k.song, false) } }
         keepUp()
     }
+    /// What tells one network from another: the router's own number in IPv6, which is made from its hardware. 192.168.1.1 is everybody's, and says nothing. Empty: it has none.
+    nonisolated private static func router(_ g: [NWEndpoint]) -> String {
+        g.compactMap { e -> String? in
+            guard case .hostPort(.ipv6(let a), _) = e, a.isLinkLocal, a.rawValue.suffix(8).filter({ $0 != 0 }).count >= 5 else { return nil }
+            return a.rawValue.map { String(format: "%02x", $0) }.joined()
+        }.sorted().first ?? ""
+    }
+    /// The network as far as it can be told at all: its router, or else the router's address beside our own, as that of the router alone is the same in very many houses.
+    nonisolated private static func spot(_ p: NWPath) -> String {
+        guard p.status == .satisfied, let i = p.availableInterfaces.first else { return "" }
+        if ["utun", "ipsec", "ppp", "tun"].contains(where: i.name.hasPrefix) { return tunnel }
+        if i.type == .cellular { return "mobile" }
+        let r = router(p.gateways); if !r.isEmpty { return r }
+        var own: [String] = [], list: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&list) == 0 else { return "" }; defer { freeifaddrs(list) }
+        var at = list
+        while let a = at {
+            if String(cString: a.pointee.ifa_name) == i.name, let to = a.pointee.ifa_addr, to.pointee.sa_family == UInt8(AF_INET) { own.append(to.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { String($0.pointee.sin_addr.s_addr) }) }
+            at = a.pointee.ifa_next
+        }
+        let g = p.gateways.map { "\($0)" }.sorted().joined(separator: ",")
+        return g.isEmpty || own.isEmpty ? "" : g + " " + own.sorted().joined(separator: ",")
+    }
+    /// Everything goes through a tunnel: whoever is near hears nothing of it.
+    nonisolated static let tunnel = "tunnel"
     private func open(_ s: Server) {
         guard let k = Accounts.secret(s.id), let type = Services.of(s.account.kind) else { s.mood = .refused; return }
         let service = type.init(s.account, k), id = s.id
@@ -144,12 +177,15 @@ final class Streams {
 
     // ---------- The way there ----------
 
-    private func met(_ w: StreamDesk.Way, _ name: String, _ where: String, _ new: Bool) {
-        place = `where`
-        guard name != path else { if new { for s in servers { StreamDesk.shared.service(s.id)?.wire.doubt() } }; return }
+    func met(_ w: StreamDesk.Way, _ name: String, _ where: String, _ at: String, _ new: Bool) {
+        place = `where`; spot = at
+        // Whatever comes after no network at all may be another one, even if it looks the same.
+        if w == .none { for s in servers { if s.allowed?.path.isEmpty == false { s.allowed = nil }; if s.opened?.path.isEmpty == false { s.opened = nil } } }
+        if new, !path.isEmpty { for s in servers { StreamDesk.shared.service(s.id)?.wire.doubt() }; Keeper.shared.callBack() }
+        guard name != path else { return }
         let first = path.isEmpty
         path = name
-        for s in servers { if let a = s.allowed, a.path.isEmpty { allow(s, a.url); Accounts.write(servers.map(\.account)) } }          // signed in before anybody had said which network this is
+        for s in servers { if let a = s.allowed, a.path.isEmpty { allow(s, a.url); Accounts.write(servers.map(\.account)) } else if let o = s.opened, o.path.isEmpty { open(s, o.url); Accounts.write(servers.map(\.account)) } }          // signed in before anybody had said which network this is
         if way != w { way = w; moved?() }
         StreamDesk.shared.set(w)
         guard w != .none else { for s in servers { if let v = StreamDesk.shared.service(s.id)?.wire, v.base.scheme != "https" { s.round += 1; v.settle(false) } }; return }
@@ -171,51 +207,70 @@ final class Streams {
         guard s.account.addresses.count > 1 || wire.base.scheme != "https" else { wire.settle(true); return }
         let a = s.account, round = s.round, was = wire.isShut || s.mood.isUnsure
         await wire.hold()
-        let said = await withTaskGroup(of: (Int, Same?).self) { g -> [Int: Same] in
-            for (i, u) in a.addresses.enumerated() { g.addTask { (i, try? await Self.same(a, u)) } }
-            var heard: Set<Int> = [], said: [Int: Same] = [:]
-            for await (i, x) in g { heard.insert(i); said[i] = x; for k in a.addresses.indices { guard heard.contains(k) else { break }; if case .ours? = said[k] { g.cancelAll(); return said } } }
+        let free = Set(a.addresses.filter { mayOpen(s, $0) }), here = path
+        typealias Look = (same: Same, far: Bool)
+        @Sendable func good(_ k: Int, _ said: [Int: Look]) -> Bool { if let x = said[k], case .ours = x.same { !x.far || free.contains(a.addresses[k]) } else { false } }
+        let said = await withTaskGroup(of: (Int, Look?).self) { g -> [Int: Look] in
+            for (i, u) in a.addresses.enumerated() { g.addTask { (i, try? await Self.look(a, u)) } }
+            var heard: Set<Int> = [], said: [Int: Look] = [:]
+            for await (i, x) in g { heard.insert(i); said[i] = x; for k in a.addresses.indices { guard heard.contains(k) else { break }; if good(k, said) { g.cancelAll(); return said } } }
             return said
         }
         guard server(s.id) === s, s.round == round, StreamDesk.shared.service(s.id)?.wire === wire else { return }          // a later one settles it, or a new wire asks for itself
         let all = a.addresses.indices
-        func ours(_ k: Int) -> Bool { if case .ours? = said[k] { true } else { false } }
-        let doubtful = all.first { said[$0] == .unsure }
-        if let k = all.first(where: ours) ?? doubtful.flatMap({ allowed(s, a.addresses[$0]) ? $0 : nil }) {
+        let doubtful = all.first { said[$0]?.same == .unsure }, open = all.first { if case .ours? = said[$0]?.same { !good($0, said) } else { false } }
+        if let k = all.first(where: { good($0, said) }) ?? doubtful.flatMap({ allowed(s, a.addresses[$0]) ? $0 : nil }) {
             let u = a.addresses[k], other = wire.base != u
-            if !a.marks.isEmpty { s.learnt = said[k] == .ours(fresh: true) }          // what it is known by still holds, or is to be learnt again
+            if !a.marks.isEmpty { s.learnt = said[k]?.same == .ours(fresh: true) }          // what it is known by still holds, or is to be learnt again
             wire.settle(true, at: u)
             if s.mood.isUnsure { s.mood = .away }                               // until it has been asked
             if other { StreamDesk.shared.again() }
             if was { Task { await StreamCovers.shared.again() } }
             keepUp()
-        } else if let k = doubtful {
-            wire.settle(false); s.later?.cancel(); s.later = nil; s.mood = .unsure(a.addresses[k]); keepUp()
-        } else if wire.base.scheme != "https" {
+        } else if let k = open ?? doubtful {
+            wire.settle(false); s.later?.cancel(); s.later = nil; s.askedIn = here; s.mood = open != nil ? .open(a.addresses[k]) : .unsure(a.addresses[k]); keepUp()
+        } else if wire.base.scheme != "https" || s.mood.isUnsure {
             wire.settle(false); s.mood = .away; later(s); keepUp()
         }
     }
     /// Whether the server of an account is at an address. Nothing that opens it is sent there. Throws if nobody answers.
-    nonisolated static func same(_ a: Account, _ u: URL, trusted: Data? = nil) async throws -> Same {
-        guard let type = Services.of(a.kind) else { return .other }
+    nonisolated static func same(_ a: Account, _ u: URL, trusted: Data? = nil) async throws -> Same { try await look(a, u, trusted: trusted).same }
+    /// `far`: and whether others can read what goes there, as it goes over the internet in the open.
+    nonisolated private static func look(_ a: Account, _ u: URL, trusted: Data? = nil) async throws -> (same: Same, far: Bool) {
+        guard let type = Services.of(a.kind) else { return (.other, false) }
         let w = Wire(u, trusted: trusted ?? a.trusted, patience: 5); defer { w.close() }
         let x = try await type.same(w, a)
         // Of several encrypted addresses someone has given, one that has a proper certificate is the one that was meant.
-        return x == .unsure && u.scheme == "https" && a.addresses.contains(u) ? .ours(fresh: true) : x
+        return (x == .unsure && u.scheme == "https" && a.addresses.contains(u) ? .ours(fresh: true) : x, u.scheme != "https" && w.far)
     }
-    /// The network we are in, as far as a player can know it.
+    /// The router of the network we are in, where it can be told from others.
     @ObservationIgnored private var place = ""
+    /// The network we are in, where it only has to be told as well as it can be.
+    @ObservationIgnored private var spot = ""
     private func allowed(_ s: Server, _ u: URL) -> Bool { s.allowed.map { $0.path == path && $0.url == u } == true || s.account.marks.isEmpty && s.account.serverID.isEmpty && !place.isEmpty && s.account.known.contains(place + " " + u.absoluteString) }
     /// The listener says that it is theirs, here.
     private func allow(_ s: Server, _ u: URL) {
         s.allowed = (path, u)
         let k = place + " " + u.absoluteString
         if !place.isEmpty, !s.account.known.contains(k) { s.account.known = (s.account.known + [k]).suffix(20) }
+        open(s, u)
     }
-    /// The listener has been asked about the address a server could not prove itself at, and it is theirs.
+    /// An open line over the internet may be used in this network. Only what cannot be read back is written down of it.
+    private func open(_ s: Server, _ u: URL) {
+        s.opened = (path, u)
+        let k = Self.sign(spot, u)
+        if u.scheme != "https", !spot.isEmpty, !s.account.open.contains(k) { s.account.open = (s.account.open + [k]).suffix(40) }
+    }
+    private func mayOpen(_ s: Server, _ u: URL) -> Bool { u.scheme == "https" || spot == Self.tunnel || s.opened.map { $0.path == path && $0.url == u } == true || !spot.isEmpty && s.account.open.contains(Self.sign(spot, u)) }
+    private static func sign(_ spot: String, _ u: URL) -> String { SHA256.hash(data: Data((spot + " " + u.absoluteString).utf8)).prefix(12).map { String(format: "%02x", $0) }.joined() }
+    /// The listener has been asked about the address of a server, and says yes: it is theirs, or its open line may be used here.
     func vouch(_ s: Server) {
-        guard case .unsure(let u) = s.mood else { return }
-        allow(s, u); Accounts.write(servers.map(\.account))
+        switch s.mood {
+        case _ where s.askedIn != path: break                               // the question was about another network
+        case .unsure(let u): allow(s, u); Accounts.write(servers.map(\.account))
+        case .open(let u): open(s, u); Accounts.write(servers.map(\.account))
+        default: return
+        }
         Task { await find(s) }
     }
     /// Look where it is, and then what it has.
@@ -357,10 +412,9 @@ final class Streams {
         if let s = servers.first(where: { $0.account.kind == a.kind && $0.account.user.lowercased() == a.user.lowercased() && (a.serverID.isEmpty ? $0.account.addresses.contains(a.addresses[0]) : $0.account.serverID == a.serverID) }) {
             a.id = s.id; a.addresses = a.addresses + s.account.addresses.filter { !a.addresses.contains($0) }
             Accounts.keep(k, a.id)
-            a.marks = s.account.marks; a.known = s.account.known
+            a.marks = s.account.marks; a.known = s.account.known; a.open = s.account.open
             s.account = a; s.mood = .fine; allow(s, a.addresses[0])
-            StreamDesk.shared.service(s.id)?.wire.close()
-            open(s); Accounts.write(servers.map(\.account)); refresh(s, now: true); send(s.id)
+            let old = StreamDesk.shared.service(s.id)?.wire; open(s); old?.close(); Accounts.write(servers.map(\.account)); refresh(s, now: true); send(s.id)
             return
         }
         a.id = String((0..<8).map { _ in "abcdefghijklmnopqrstuvwxyz".randomElement()! })
@@ -370,11 +424,12 @@ final class Streams {
         begin()
         refresh(s, now: true)
     }
-    func trust(_ s: Server, _ certificate: Data) { s.account.trusted = certificate; Accounts.write(servers.map(\.account)); StreamDesk.shared.service(s.id)?.wire.close(); open(s); refresh(s, now: true) }
+    func trust(_ s: Server, _ certificate: Data) { s.account.trusted = certificate; Accounts.write(servers.map(\.account)); let old = StreamDesk.shared.service(s.id)?.wire; open(s); old?.close(); refresh(s, now: true) }
     /// Another way to the same server, for when one is away from home.
     /// `sure`: the first could not show that it is the same server, and the listener says that it is.
     func set(_ s: Server, addresses: [URL], sure: Bool = false) {
         guard !addresses.isEmpty else { return }
+        for u in addresses where !s.account.addresses.contains(u) { open(s, u) }          // who adds it here means to use it here
         s.account.addresses = addresses; if sure { allow(s, addresses[0]) }
         Accounts.write(servers.map(\.account))
         s.choosing = nil
@@ -392,11 +447,12 @@ final class Streams {
         Accounts.write(servers.map(\.account)); Accounts.drop(id)
         changed?(false)
         keepUp()
+        StreamDesk.shared.forget(id); Self.files.async { CatalogueFile.drop(id) }; StreamWords.forget(id)
         Task {
+            await StreamCovers.shared.forget(id)
             // Its key is made worthless there, if it is there.
             if let w = service?.wire, w.base.scheme != "https" { var ours = false; if case .ours? = try? await Self.same(s.account, w.base) { ours = true }; w.settle(ours) }
             await service?.leave(); service?.wire.close()
-            StreamDesk.shared.forget(id); CatalogueFile.drop(id); StreamWords.forget(id); await StreamCovers.shared.forget(id)
         }
     }
 

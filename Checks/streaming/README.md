@@ -6,6 +6,7 @@
     check.sh build           compile
     check.sh alone habits    what needs no server
     check.sh jumps asks reads smaller rough app doors
+- `stubborn`: songs that are gone, far shorter than said, or replaced by others; signing in again in the middle of a song
     check.sh down            stop everything again
 
 `ONLY=jellyfin` limits the parts that need a server to one kind of server. `T=` sets the time limit of a part in seconds.

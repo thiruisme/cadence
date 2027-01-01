@@ -21,7 +21,7 @@ final class StreamDesk: @unchecked Sendable {
     private struct Weak { weak var file: StreamFile? }
     private struct State {
         var services: [String: any MusicService] = [:], songs: [String: [String: RemoteSong]] = [:]
-        var files: [SongStore.Name: StreamFile] = [:], live: [SongStore.Name: Weak] = [:], plan: [URL] = [], way = Way.free, wishes = Wishes()
+        var files: [SongStore.Name: StreamFile] = [:], live: [SongStore.Name: Weak] = [:], plan: [URL] = [], fails: [URL: Int] = [:], way = Way.free, wishes = Wishes()
         var news: (@Sendable (URL, StreamFile.News) -> Void)?
         var same: [URL: [URL]] = [:], away: Set<String> = [], odd = Set(UserDefaults.standard.stringArray(forKey: "streamOdd") ?? [])
     }
@@ -42,12 +42,19 @@ final class StreamDesk: @unchecked Sendable {
 
     // ---------- What it works with ----------
 
-    func set(_ account: String, _ service: (any MusicService)?) { state.withLock { $0.services[account] = service } }
+    /// A new line to the same server: whatever is under way goes on over that one.
+    func set(_ account: String, _ service: (any MusicService)?) {
+        let live = state.withLock { st in
+            st.services[account] = service; st.fails = [:]
+            return st.live.compactMap { n, w -> (StreamFile, RemoteSong)? in guard n.account == account, let f = w.file, let s = st.songs[account]?[n.song] else { return nil }; return (f, s) }
+        }
+        if let service { for (f, s) in live { f.move(service.wire) { service.sound(s, f.name.quality).request } } }
+    }
     func set(_ account: String, songs: [RemoteSong]?) {
         let m = songs.map { Dictionary($0.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }) }
         // Another recording lies on the server under the same name now: what is here of the old one goes. New words in its tags are no reason.
         let (new, odd) = state.withLock { st -> ([String], Set<String>?) in
-            let old = st.songs[account] ?? [:]; st.songs[account] = m
+            let old = st.songs[account] ?? [:]; st.songs[account] = m; st.fails = [:]
             guard let m, !old.isEmpty else { return ([], nil) }
             let new = m.filter { id, s in old[id].map { Self.another($0, s) } == true }.map(\.key), before = st.odd.count
             for id in new { st.odd.remove(account + "/" + id); for q in Quality.allCases { let n = SongStore.Name(account: account, song: id, quality: q); st.files[n] = nil; st.live[n] = nil } }
@@ -132,7 +139,8 @@ final class StreamDesk: @unchecked Sendable {
             for k in [n] + Quality.allCases.map({ SongStore.Name(account: a, song: id, quality: $0) }) { if let f = st.live[k]?.file, !f.isWhole, f.fault?.passing != false { st.files[k] = f; return f } }
             let straight = service.sound(song, q).straight
             let guess = q == .original ? (song.size > 0 ? song.size : Int64(max(song.duration, 60) * 180_000)) : Int64(song.duration * Double(q.rawValue) * 125 * 1.02) + 200_000
-            let f = StreamFile(n, duration: song.duration, kind: q == .original ? song.kind : "", guess: guess, straight: straight, store: store, wire: service.wire, ask: { service.sound(song, q).request }) { [weak self] f, news in self?.heard(u, f, news) }
+            let least = q == .original && song.size > 0 ? Double(song.size) * 0.5 : song.duration * Double(q == .original ? 32 : min(q.rawValue, song.bitRate > 0 ? song.bitRate : .max)) * 125 * 0.5
+            let f = StreamFile(n, duration: song.duration, kind: q == .original ? song.kind : "", guess: guess, least: least, straight: straight, store: store, wire: service.wire, ask: { service.sound(song, q).request }) { [weak self] f, news in self?.heard(u, f, news) }
             st.files[n] = f
             st.live = st.live.filter { $0.value.file != nil }; st.live[n] = Weak(file: f)
             return f
@@ -157,7 +165,7 @@ final class StreamDesk: @unchecked Sendable {
         return true
     }
     /// The song for one reader, wherever its bytes are. Never waits.
-    func bytes(_ u: URL) -> SongBytes? { here(u).flatMap { SongBytes($0) } ?? file(u).map { SongBytes($0) } }
+    func bytes(_ u: URL) -> SongBytes? { let p = place(u); state.withLock { $0.fails[p] = nil }; return here(u).flatMap { SongBytes($0) } ?? file(u).map { SongBytes($0) } }
 
     private func heard(_ u: URL, _ f: StreamFile, _ n: StreamFile.News) {
         line.async { [self] in
@@ -166,9 +174,12 @@ final class StreamDesk: @unchecked Sendable {
                 store.shrink(to: state.withLock { $0.wishes.room })
             }
             if case .failed(.answer(507)) = n { store.shrink(to: state.withLock { $0.wishes.room }) }          // no room on the device: what was heard longest ago makes some
-            drive()
             // It is about the server the song is really taken from.
-            state.withLock { $0.news }?(Self.url(f.name.account, f.name.song), n)
+            let at = Self.url(f.name.account, f.name.song)
+            // One that cannot be had is not asked for again and again; only where there was no room, once more.
+            if case .failed(let e) = n { state.withLock { $0.fails[at, default: 0] += e == .answer(507) ? 1 : 2 } }
+            drive()
+            state.withLock { $0.news }?(at, n)
         }
     }
 
@@ -186,6 +197,7 @@ final class StreamDesk: @unchecked Sendable {
         for (i, u) in plan.enumerated() {
             if i < 2, let (a, s) = Self.parts(place(u)), let w = store.whole(a, s) { store.used(.init(account: a, song: s, quality: w.quality)) }
             guard here(u) == nil else { continue }
+            let p = place(u); guard state.withLock({ $0.fails[p, default: 0] }) < 2 else { continue }
             if i > 1, way != .free { break }                                // on a phone network nothing is fetched on the chance
             guard let f = file(u) else { continue }
             keep.append(ObjectIdentifier(f))
@@ -198,7 +210,7 @@ final class StreamDesk: @unchecked Sendable {
         for f in old { f.fetch(false) }
     }
     /// The way there has changed: what was under way is begun again from where it was.
-    func again() { for f in state.withLock({ $0.live.values.compactMap(\.file) }) { f.anew() } }
+    func again() { for f in state.withLock({ $0.fails = [:]; return $0.live.values.compactMap(\.file) }) { f.anew() } }
     func forget(_ account: String) {
         let old = state.withLock { st in
             let o = st.files.filter { $0.key.account == account }

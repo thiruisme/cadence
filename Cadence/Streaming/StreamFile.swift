@@ -41,13 +41,14 @@ final class Stop: @unchecked Sendable {
 final class StreamFile: @unchecked Sendable {
     enum News: Sendable { case began, whole(URL), halting(StreamError), failed(StreamError) }          // began: the first of it has come, or the first after it had stopped. halting: it is tried again, but someone may want to look whether the server is there at all
     let name: SongStore.Name, duration: Double, said: String          // said: what kind of file the server calls it
-    private let store: SongStore, wire: Wire, ask: @Sendable () -> URLRequest, news: @Sendable (StreamFile, News) -> Void
+    private let store: SongStore, news: @Sendable (StreamFile, News) -> Void
     private let part: URL, map: URL, fd: Int32
     private let gate = NSCondition()
     // All of these only with the gate closed.
+    private var wire: Wire, ask: @Sendable () -> URLRequest
     private var have = Spans(), total: Int64?, guess: Int64, straight = false          // straight: it comes from the beginning only, and often without a word on how long it is
     private var tag = "", kind = "", done = false, finalURL: URL?, error: StreamError?
-    private var main: Pull?, side: Pull?, on = false, limit: Int64?, tries = 0, again: DispatchWorkItem?, wanted: Int64?, saved: Int64 = 0, waiting = 0
+    private var main: Pull?, side: Pull?, on = false, limit: Int64?, tries = 0, again: DispatchWorkItem?, wanted: Int64?, saved: Int64 = 0, waiting = 0, least: Double, ended: Int64 = 0
     private static let line = DispatchQueue(label: "cadence.stream", qos: .userInitiated)
 
     /// One request, and where its next byte goes.
@@ -60,9 +61,9 @@ final class StreamFile: @unchecked Sendable {
         func over(_ e: StreamError?) { file.over(self, e) }
     }
 
-    /// `guess`: how long it will be, for as long as nobody says. `straight`: the server makes it as it goes.
-    init?(_ n: SongStore.Name, duration d: Double, kind k: String = "", guess g: Int64, straight s: Bool, store st: SongStore, wire w: Wire, ask a: @escaping @Sendable () -> URLRequest, news t: @escaping @Sendable (StreamFile, News) -> Void) {
-        name = n; duration = d; said = k; guess = max(1, g); straight = s; store = st; wire = w; ask = a; news = t
+    /// `guess`: how long it will be, for as long as nobody says; if it ends before `least`, it may have been cut off. `straight`: the server makes it as it goes.
+    init?(_ n: SongStore.Name, duration d: Double, kind k: String = "", guess g: Int64, least l: Double, straight s: Bool, store st: SongStore, wire w: Wire, ask a: @escaping @Sendable () -> URLRequest, news t: @escaping @Sendable (StreamFile, News) -> Void) {
+        name = n; duration = d; said = k; guess = max(1, g); least = l; straight = s; store = st; wire = w; ask = a; news = t
         let p = st.place(n)
         part = p.appendingPathExtension("part"); map = p.appendingPathExtension("map")
         fd = open(part.path(percentEncoded: false), O_RDWR | O_CREAT, 0o644)
@@ -108,6 +109,7 @@ final class StreamFile: @unchecked Sendable {
         stop.onOff { [weak self] in self?.wake() }
         gate.lock()
         while true {
+        while true {
             if stop.isOff { gate.unlock(); return nil }
             if let t = total, at >= t { gate.unlock(); return 0 }
             let there = have.run(at), need = min(Int64(n), (total ?? .max) - at)
@@ -120,7 +122,9 @@ final class StreamFile: @unchecked Sendable {
         gate.unlock()
         guard k > 0 else { return 0 }
         let got = pread(fd, p, Int(k), off_t(at))
-        return got < 0 ? nil : got
+        if got != 0 { return got < 0 ? nil : got }
+        gate.lock()                                                         // it was begun again from the beginning at this very moment
+        }
     }
     private func wake() { gate.withLock { gate.broadcast() } }
 
@@ -139,6 +143,9 @@ final class StreamFile: @unchecked Sendable {
     }
     /// The way to the server is open again, or is another one now.
     func anew() { gate.withLock { if on, !done { halt(main); halt(side); main = nil; side = nil; error = nil; tries = 0; next() } } }
+
+    /// Someone has signed in again: there is a new line, and the old one is closed.
+    func move(_ w: Wire, _ a: @escaping @Sendable () -> URLRequest) { gate.withLock { wire = w; ask = a }; anew() }
 
     private func halt(_ p: Pull?) { guard let p, !p.closed else { return }; p.closed = true; p.task?.cancel() }
 
@@ -189,7 +196,8 @@ final class StreamFile: @unchecked Sendable {
         gate.lock(); defer { gate.unlock() }
         guard !p.closed else { return false }
         if r.statusCode == 416 {                                            // it is not as long as we thought
-            have = Spans(); total = nil; tag = ""; kind = ""; ftruncate(fd, 0)
+            let size = r.value(forHTTPHeaderField: "Content-Range").flatMap { $0.split(separator: "/").last }.flatMap { Int64($0) }
+            have = Spans(); total = p.at > 0 ? size.flatMap { $0 > 0 ? $0 : nil } ?? p.at : nil; tag = ""; kind = ""; wanted = nil; ftruncate(fd, 0); gate.broadcast()
             if p.at == 0 { p.closed = true; if main === p { main = nil }; on = false; error = .odd; gate.broadcast(); news(self, .failed(.odd)) }          // there is nothing in it at all
             return false
         }
@@ -227,9 +235,9 @@ final class StreamFile: @unchecked Sendable {
         gate.lock(); defer { gate.unlock() }
         guard !p.closed else { return }
         guard ok else { halt(p); if main === p { main = nil }; error = .answer(507); on = false; gate.broadcast(); news(self, .failed(.answer(507))); return }          // no room left
-        let first = have.count == 0 || tries > 0
+        let first = have.count == 0 || tries > 0 && !straight
         have.add(at..<at + Int64(d.count))
-        p.at = at + Int64(d.count); tries = 0
+        p.at = at + Int64(d.count); if !straight { tries = 0 }
         if kind.isEmpty, have.run(0) >= 36 {
             var head = [UInt8](repeating: 0, count: 64)
             let n = pread(fd, &head, 64, 0)
@@ -249,9 +257,9 @@ final class StreamFile: @unchecked Sendable {
         if p.aside { if side === p { side = nil }; if e == nil { return } } else if main === p { main = nil }
         guard let e else {
             if straight {
-                // Its end is where it stopped. A server that gives up in the middle does not say so: then it is far too short.
+                // Its end is where it stopped. A server that gives up in the middle does not say so: then it is far too short. If it ends there every time, that is its end.
                 let n = have.run(0)
-                if n > 0, total.map({ n >= $0 }) ?? (duration < 1 || Double(n) > Double(guess) * 0.5) { total = n; finish() } else { have = Spans(); ftruncate(fd, 0); retry() }
+                if n > 0, total.map({ n >= $0 }) ?? (Double(n) > least || n == ended) { total = n; finish() } else { ended = n; tries = max(tries, 1); have = Spans(); ftruncate(fd, 0); retry() }
             } else {
                 if total == nil, p.end == nil { total = p.at }
                 if let t = total, have.count >= t { finish() } else { next() }

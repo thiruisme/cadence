@@ -28,6 +28,7 @@ struct Account: Codable, Sendable, Identifiable, Equatable {
     var trusted: Data? = nil             // the certificate that was accepted by hand (SHA-256), where nobody vouches for it
     var marks: [Mark] = []               // by these it is known again, where it has no id
     var known: [String] = []             // the networks it was said to be ours in, for one that has neither
+    var open: [String] = []              // the networks its open line over the internet may be used in
     var kindName: String { Services.of(kind)?.kind.name ?? kind }
 }
 /// Something only this server can give, and gives to anyone who asks in the right way: a picture, and what it looks like (SHA-256).
@@ -42,7 +43,7 @@ extension Account {
         self.init(id: try c.decode(String.self, forKey: .id), kind: try c.decode(String.self, forKey: .kind), server: try c.decodeIfPresent(String.self, forKey: .server) ?? "",
                   user: try c.decodeIfPresent(String.self, forKey: .user) ?? "", userID: try c.decodeIfPresent(String.self, forKey: .userID) ?? "", serverID: try c.decodeIfPresent(String.self, forKey: .serverID) ?? "",
                   addresses: try c.decode([URL].self, forKey: .addresses), trusted: try c.decodeIfPresent(Data.self, forKey: .trusted),
-                  marks: try c.decodeIfPresent([Mark].self, forKey: .marks) ?? [], known: try c.decodeIfPresent([String].self, forKey: .known) ?? [])
+                  marks: try c.decodeIfPresent([Mark].self, forKey: .marks) ?? [], known: try c.decodeIfPresent([String].self, forKey: .known) ?? [], open: try c.decodeIfPresent([String].self, forKey: .open) ?? [])
         if addresses.isEmpty { throw DecodingError.dataCorruptedError(forKey: .addresses, in: c, debugDescription: "none") }
     }
 }

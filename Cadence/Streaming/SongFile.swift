@@ -143,7 +143,9 @@ final class SongFile: Sounding {
         /// `lead`: so many samples are read before it and thrown away. A frame of an MP3 may use what several before it left over, and the decoder itself goes back too little for that.
         func seek(_ at: Int64, lead: Int64 = 0) throws {
             let to = max(0, at - base), from = max(0, to - lead)
-            ExtAudioFileSeek(sound, from)
+            bytes.trouble = nil
+            // Without what it needs to find the place it stays where it was, and would go on from there.
+            if ExtAudioFileSeek(sound, from) != noErr, let t = bytes.trouble { throw t }
             guard to > from, let b = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(to - from)) else { return }
             _ = try read(b, AVAudioFrameCount(to - from))
         }

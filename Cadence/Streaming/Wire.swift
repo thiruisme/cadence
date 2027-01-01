@@ -2,6 +2,7 @@
 
 import CryptoKit
 import Foundation
+import Network
 import os
 
 final class Wire: NSObject, URLSessionDataDelegate, @unchecked Sendable {
@@ -11,7 +12,7 @@ final class Wire: NSObject, URLSessionDataDelegate, @unchecked Sendable {
         func bytes(_ d: Data)
         func over(_ e: StreamError?)
     }
-    private struct State { var base: URL, trusted: Data? = nil, takers: [Int: Taker] = [:], strange: [Int: StreamError] = [:], odd: StreamError? = nil, pages: [Int: Data] = [:], closed = false
+    private struct State { var base: URL, trusted: Data? = nil, takers: [Int: Taker] = [:], strange: [Int: StreamError] = [:], odd: StreamError? = nil, pages: [Int: Data] = [:], closed = false, far = true
         var door = Door.open, heard: ContinuousClock.Instant?, shut = ContinuousClock.now, held: [@Sendable (Bool) -> Void] = [], knock: (@Sendable () -> Void)? }
     private let state: OSAllocatedUnfairLock<State>
     private let header: [String: String]
@@ -85,6 +86,31 @@ final class Wire: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     /// The same door of the same house.
     static func same(_ a: URL, _ b: URL) -> Bool { a.scheme == b.scheme && a.host()?.lowercased() == b.host()?.lowercased() && door(a) == door(b) }
     private static func door(_ u: URL) -> Int { u.port ?? (u.scheme == "https" ? 443 : 80) }
+    /// Whether what was asked last went over the internet, and not only through this house. A name does not say that, the address it led to does.
+    var far: Bool {
+        #if CHECKS
+        if let p = base.port, Self.pretend.withLock({ $0.contains(p) }) { return true }
+        #endif
+        return state.withLock { $0.far }
+    }
+    #if CHECKS
+    static let pretend = OSAllocatedUnfairLock(initialState: Set<Int>())
+    #endif
+    func urlSession(_ s: URLSession, task t: URLSessionTask, didFinishCollecting m: URLSessionTaskMetrics) {
+        guard let x = m.transactionMetrics.last(where: { $0.remoteAddress != nil }), let to = x.remoteAddress else { return }
+        state.withLock { [far = x.isProxyConnection || !Self.near(to, x.localAddress)] in $0.far = far }
+    }
+    /// An address of this device, of the house, or of a private network such as Tailscale's.
+    static func near(_ to: String, _ from: String? = nil) -> Bool {
+        func bare(_ s: String) -> String { String(s.prefix { $0 != "%" }) }
+        if let a = IPv4Address(bare(to)) { return near4([UInt8](a.rawValue)) }
+        guard let a = IPv6Address(bare(to)) else { return false }
+        let b = [UInt8](a.rawValue)
+        if let v4 = a.asIPv4 { return near4([UInt8](v4.rawValue)) }
+        if a.isLoopback || a.isLinkLocal || b[0] & 0xfe == 0xfc { return true }
+        return from.flatMap { IPv6Address(bare($0)) }.map { [UInt8]($0.rawValue).prefix(8) == b.prefix(8) } == true          // next to us in the same network
+    }
+    private static func near4(_ b: [UInt8]) -> Bool { b[0] == 10 || b[0] == 127 || b[0] == 192 && b[1] == 168 || b[0] == 172 && (16...31).contains(b[1]) || b[0] == 169 && b[1] == 254 || b[0] == 100 && (64...127).contains(b[1]) }
     private func spoke() { state.withLock { if $0.heard != nil { $0.heard = .now } } }
 
     // ---------- Asking ----------
@@ -135,11 +161,11 @@ final class Wire: NSObject, URLSessionDataDelegate, @unchecked Sendable {
 
     // ---------- Bytes ----------
 
-    /// Begins at once. The task is given back to be cancelled; its taker hears of that too.
-    func take(_ r: URLRequest, _ taker: Taker, priority: Float = URLSessionTask.defaultPriority) -> URLSessionDataTask {
+    /// Begins at once. The task is given back to be cancelled; its taker hears of that too. Nil: this line is closed for good.
+    func take(_ r: URLRequest, _ taker: Taker, priority: Float = URLSessionTask.defaultPriority) -> URLSessionDataTask? {
+        guard !closed else { DispatchQueue.global().async { taker.over(.gone) }; return nil }
         let t = session.dataTask(with: r)
         t.priority = priority
-        guard !closed else { t.cancel(); DispatchQueue.global().async { taker.over(.unreachable) }; return t }
         state.withLock { $0.takers[t.taskIdentifier] = taker }
         pass(r) { [weak self] ok in
             if ok { t.resume(); return }

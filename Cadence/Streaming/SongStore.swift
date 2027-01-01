@@ -154,6 +154,12 @@ final class SongStore: Sendable {
         let out = state.withLock { s in let o = s.whole.filter { !$0.value.kept && s.busy[$0.key] == nil }; for n in o.keys { s.whole[n] = nil }; return o.values.map(\.url) }
         away(out + pieces().flatMap(\.files))
     }
+    /// Nothing stays of servers that are not there any more: the app may have been closed in the middle of signing out.
+    func tidy(_ accounts: Set<String>) {
+        let there = Set(accounts.map(Self.safe))
+        for r in [passing, lasting] { for d in (try? FileManager.default.contentsOfDirectory(at: r, includingPropertiesForKeys: nil)) ?? [] where d.hasDirectoryPath && !there.contains(d.lastPathComponent) { try? FileManager.default.removeItem(at: d) } }
+        state.withLock { s in s.whole = s.whole.filter { accounts.contains($0.key.account) } }
+    }
     /// The server was signed out of: nothing of it stays.
     func forget(_ account: String) {
         state.withLock { s in s.whole = s.whole.filter { $0.key.account != account } }
