@@ -2,7 +2,7 @@
 
 Cadence has no account, no ads, no analytics and no tracking. Whoever makes it learns nothing about you.
 
-**Your music stays.** Songs, playlists, play counts and settings are kept on your iPhone or iPad and in your own backups. If you let it, Cadence reads the Music library to show and play the songs in it. It never changes anything there. You can take that permission back in the device's Settings.
+**Your music stays.** Songs, playlists and settings are kept on your iPhone or iPad and in your own backups. So is a record of what you play: which song, when and for how long, which list it came from, and what kind of device it was heard on. The play counts come from it. The record itself is not sent anywhere. What a music server or ListenBrainz is told, if you sign in to one, is described below. If you let it, Cadence reads the Music library to show and play the songs in it. It never changes anything there. You can take that permission back in the device's Settings.
 
 **Your music server, only if you sign in to one.** Cadence can play songs from a [Jellyfin](https://jellyfin.org) or [Navidrome](https://www.navidrome.org) server. It talks to the address you type in or pick, and to no one in between. It asks that server for its songs, covers, lyrics, playlists and play counts, and tells it what you play, what you mark as a favourite and what you change in its playlists. Your password is used once, to sign in, and is not kept. The key made from it is in the device's keychain. While the page for adding a server is open, Cadence looks for servers on your own network. An address that starts with http:// is not encrypted, and the page says so.
 
@@ -14,4 +14,4 @@ Songs from a server that you played or downloaded are kept on the device and are
 
 Questions: open an issue in this repository.
 
-Last changed: 1 January 2027
+Last changed: 2 January 2027
