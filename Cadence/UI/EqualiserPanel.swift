@@ -36,7 +36,7 @@ struct CrescendoPanel: View {
                     .buttonStyle(Pressed()).accessibilityLabel("Crescendo").accessibilityValue(sound.on ? "On" : "Off").accessibilityAddTraits(.isToggle)
             }
             .padding(EdgeInsets(top: 14, leading: 16, bottom: 14, trailing: AppModel.shared.wide ? 16 : max(16, AppModel.shared.clear.trailing))).frame(height: 92).background(top.color).contentShape(.rect)
-            .gesture(PanelHost.pull)
+            .modifier(PutAway())
             line("Headphones", sound.worn.name, p) { side = .choose(.worn) }
             line("Sound like", sound.likeName, p) { side = .choose(.like) }
             choices(p)
@@ -194,6 +194,7 @@ private struct Dial: View {
     @State private var hold = 0
     @State private var gone = 0
     @State private var pulled = false
+    @GestureState private var touched = false          // goes back by itself when the system takes the finger away, of which `onEnded` hears nothing
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
             Text(name).font(.note(12, .medium)).foregroundStyle(type.color.opacity(0.6))
@@ -204,7 +205,8 @@ private struct Dial: View {
             .foregroundStyle(type.color)
         }
         .lineLimit(1).padding(.leading, 16).frame(maxWidth: .infinity, alignment: .leading).frame(height: 68).background(type.color.opacity(pulled ? 0.14 : 0)).contentShape(.rect)
-        .gesture(DragGesture(minimumDistance: 0).onChanged { g in
+        .onChange(of: touched) { _, on in if !on { pulled = false; gone = 0 } }
+        .gesture(DragGesture(minimumDistance: 0).updating($touched) { _, on, _ in on = true }.onChanged { g in
             if !pulled, abs(g.translation.width) > 5 { pulled = true; hold = Sound.shared.hold(); gone = Int(g.translation.width / step) }
             guard pulled else { return }
             let n = Int((g.translation.width / step).rounded())
@@ -226,6 +228,7 @@ private struct Hill: View {
     let inks: Palette
     @State private var grip: (band: Int, from: Band, db: Double)?
     @State private var pinch: Double?
+    @GestureState private var touched = false
     @State private var hold = 0
     private static let most = 15.0, over: CGFloat = 16, under: CGFloat = 52
 
@@ -249,7 +252,8 @@ private struct Hill: View {
                 }
             }
             .frame(width: s.width, height: s.height).contentShape(.rect)
-            .gesture(DragGesture(minimumDistance: 0).onChanged { pull($0, s) }.onEnded { _ in grip = nil })
+            .onChange(of: touched) { _, on in if !on { grip = nil; pinch = nil } }
+            .gesture(DragGesture(minimumDistance: 0).updating($touched) { _, on, _ in on = true }.onChanged { pull($0, s) }.onEnded { _ in grip = nil })
             .simultaneousGesture(MagnifyGesture(minimumScaleDelta: 0.02).onChanged { m in
                 guard bands.indices.contains(held) else { return }
                 grip = nil
@@ -354,7 +358,7 @@ private struct CurveChoice: View {
                     .accessibilityElement().accessibilityLabel(place == .worn ? "Headphones" : "Sound like").accessibilityAddTraits(.isHeader)
             }
             .frame(height: 76).padding(.top, AppModel.shared.wide ? 0 : above).padding(.trailing, AppModel.shared.wide ? 0 : AppModel.shared.clear.trailing).background(top.color)
-            .contentShape(.rect).gesture(PanelHost.pull)
+            .contentShape(.rect).modifier(PutAway())
             HStack(spacing: 0) {
                 HStack(spacing: 10) {
                     Image(systemName: "magnifyingglass").font(.system(size: 17, weight: .black)).foregroundStyle(p.pale)
@@ -431,14 +435,24 @@ private struct CurveChoice: View {
     }
 
     private func open(_ u: URL) {
-        let inside = u.startAccessingSecurityScopedResource(); defer { if inside { u.stopAccessingSecurityScopedResource() } }
         measured = nil; trouble = false
         let name = u.deletingPathExtension().lastPathComponent.replacingOccurrences(of: " ParametricEQ", with: "").replacingOccurrences(of: " GraphicEQ", with: "")
-        guard let size = try? u.resourceValues(forKeys: [.fileSizeKey]).fileSize, size < 4_000_000, let d = try? Data(contentsOf: u), let text = String(data: d, encoding: .utf8) ?? String(data: d, encoding: .utf16) ?? String(data: d, encoding: .isoLatin1),
-              let what = try? CurveFile.read(text) else { trouble = true; Haptics.shared.play(.edge); return }
-        if case .measured = what { measured = (name, what); return }
-        let b = CurveFile.bands(what)
-        take(SoundCurve(name: name, bands: b, level: -b.louder))
+        Task {
+            guard let (what, b) = await Task.detached(priority: .userInitiated, operation: { Self.read(u) }).value else { trouble = true; Haptics.shared.play(.edge); return }
+            if case .measured = what { measured = (name, what); return }
+            take(SoundCurve(name: name, bands: b, level: -b.louder))
+        }
+    }
+    nonisolated private static func read(_ u: URL) -> (CurveFile.Found, [Band])? {
+        let inside = u.startAccessingSecurityScopedResource(); defer { if inside { u.stopAccessingSecurityScopedResource() } }
+        var d: Data?, trouble: NSError?
+        // Reading by way of the coordinator fetches what is still in iCloud.
+        NSFileCoordinator().coordinate(readingItemAt: u, options: .withoutChanges, error: &trouble) { there in
+            if let size = try? there.resourceValues(forKeys: [.fileSizeKey]).fileSize, size < 4_000_000 { d = try? Data(contentsOf: there) }
+        }
+        guard let d, let text = String(data: d, encoding: .utf8) ?? String(data: d, encoding: .utf16) ?? String(data: d, encoding: .isoLatin1), let what = try? CurveFile.read(text) else { return nil }
+        if case .measured = what { return (what, []) }
+        return (what, CurveFile.bands(what))
     }
 }
 

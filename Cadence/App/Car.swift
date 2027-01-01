@@ -8,7 +8,7 @@ import Observation
 import UIKit
 
 final class CarScene: UIResponder, CPTemplateApplicationSceneDelegate, @MainActor CPNowPlayingTemplateObserver {
-    private var car: CPInterfaceController?
+    private var car: CPInterfaceController?, watches = 0
     private var pages: [(page: CPListTemplate, keys: [String])] = []            // the tabs, and what has been opened from them
     private var pictures: [ObjectIdentifier: Task<Void, Never>] = [:]
     private static let tabs = [("albums", "Albums", "square.stack.fill"), ("artists", "Artists", "music.microphone"), ("playlists", "Playlists", "music.note.list"), ("songs", "Songs", "music.note")]
@@ -47,10 +47,11 @@ final class CarScene: UIResponder, CPTemplateApplicationSceneDelegate, @MainActo
     /// Another song, another library, another order on the iPhone: the lists are made again.
     private func watch() {
         guard car != nil else { return }
+        watches += 1; let mine = watches                                   // only the last look counts: every page that is opened takes another
         withObservationTracking {
-            _ = (Library.shared.generation, Library.shared.lists, Player.shared.current?.id, Player.shared.isPlaying)
+            _ = (Library.shared.generation, Library.shared.lists, Player.shared.current?.id)
             for p in pages { if let n = Library.shared.node(keyPath: p.keys) { _ = ViewSettings.shared.get(n.viewKey) } }
-        } onChange: { [weak self] in Task { @MainActor in self?.fill(); self?.watch() } }
+        } onChange: { [weak self] in Task { @MainActor in guard let self, self.watches == mine else { return }; self.fill(); self.watch() } }
     }
 
     private func fill() {

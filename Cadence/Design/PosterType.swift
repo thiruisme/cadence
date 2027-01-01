@@ -243,7 +243,10 @@ struct PosterText: Shape {
     var repeats = false
 
     private final class Box: NSObject, @unchecked Sendable { let path: Path; init(_ p: Path) { path = p } }
-    nonisolated(unsafe) private static let cache: NSCache<NSString, Box> = { let c = NSCache<NSString, Box>(); c.countLimit = 3000; return c }()
+    nonisolated(unsafe) private static let cache: NSCache<NSString, Box> = { let c = NSCache<NSString, Box>(); c.countLimit = 3000; c.totalCostLimit = full; return c }()
+    private static let full = 24 << 20
+    /// Out of sight hardly any of them are kept.
+    static func rest(_ on: Bool) { cache.totalCostLimit = on ? 1 << 20 : full }
 
     /// The box the tiles of a grid give their names: the same for all of them, so that the names further down can be set before they come into view.
     nonisolated(unsafe) private static var box: [Int: CGSize] = [:]
@@ -260,7 +263,7 @@ struct PosterText: Shape {
         if let hit = Self.cache.object(forKey: key) { return hit.path.offsetBy(dx: rect.minX, dy: rect.minY) }
         let lines = PosterType.lines(text, box: rect.size, most: most, repeats: repeats)
         let cut = PosterType.cuts(lines.count, turn: 0, seed: nameHash(text), lean: lean)
-        var out = Path()
+        var out = Path(), parts = 0
         for (i, line) in lines.enumerated() {
             func at(_ v: [Float], _ k: Int) -> CGFloat { CGFloat(v[k]) * rect.height }
             let above = i > 0 ? gap / 2 : 0, below = i < lines.count - 1 ? gap / 2 : 0
@@ -271,7 +274,7 @@ struct PosterText: Shape {
                     return CGPoint(x: u * rect.width, y: top + (bottom - top) * p.y)
                 }
                 l.path.applyWithBlock { e in
-                    let p = e.pointee.points
+                    let p = e.pointee.points; parts += 1
                     switch e.pointee.type {
                     case .moveToPoint: out.move(to: place(p[0]))
                     case .addLineToPoint: out.addLine(to: place(p[0]))
@@ -283,7 +286,7 @@ struct PosterText: Shape {
                 }
             }
         }
-        Self.cache.setObject(Box(out), forKey: key)
+        Self.cache.setObject(Box(out), forKey: key, cost: 200 + parts * 56)
         return out.offsetBy(dx: rect.minX, dy: rect.minY)
     }
 }

@@ -33,6 +33,7 @@ struct CadenceApp: App {
             Player.shared.unseen = now == .background
             Smooth.shared.rest(now == .background)
             if now == .background { AppModel.shared.save(); away = true; ArtStore.shared.rest(true) }
+            if now == .active { History.shared.load(); ListenBrainz.shared.wake() }
             if now == .active, away { away = false; ArtStore.shared.rest(false); Library.shared.rescan(); Streams.shared.refresh(); Smart.shared.think() }          // music may have been dropped in through Files or Finder meanwhile
         }
     }
@@ -210,7 +211,7 @@ final class AppModel {
         guard playerOpen, Panels.shared.open == nil else { follow(); return }
         listTask = Task {
             try? await Task.sleep(for: .milliseconds(300))
-            while !Task.isCancelled, stageInTransit { try? await Task.sleep(for: .milliseconds(120)) }
+            for _ in 0..<25 where !Task.isCancelled && stageInTransit { try? await Task.sleep(for: .milliseconds(120)) }
             if !Task.isCancelled { follow() }
         }
     }

@@ -13,6 +13,7 @@
 import Foundation
 import os
 import simd
+import Synchronization
 
 // ---------- Bands and curves ----------
 
@@ -132,7 +133,8 @@ final class SoundPlan: Sendable {
 final class Crescendo: @unchecked Sendable {
     private struct Wish { var plan: SoundPlan?, serial = 0 }
     private let wish = OSAllocatedUnfairLock(initialState: Wish())
-    private var kept: [SoundPlan] = []                                   // so that the last of a plan is never let go on the sound's thread
+    private let inHand = Atomic<Int>(0), leaving = Atomic<Int>(0)             // the plan it has in hand, and the one it is leaving
+    private var kept: [(serial: Int, plan: SoundPlan)] = []                                   // so that the last of a plan is never let go on the sound's thread
 
     let rate: Double, channels: Int
     /// By how many samples what comes out is behind what went in.
@@ -163,6 +165,7 @@ final class Crescendo: @unchecked Sendable {
     private(set) var held = 1.0
 
     init(rate: Double, channels: Int) {
+        _ = Self.between                                                 // worked out here, and not on the sound's thread
         self.rate = rate; self.channels = max(1, channels)
         pairs = (self.channels + 1) / 2
         look = max(8, Int(rate * 0.004)); hold = look + Self.tail * 2 + Int(rate * 0.008); late = look + Self.tail
@@ -184,7 +187,7 @@ final class Crescendo: @unchecked Sendable {
     deinit { state.deallocate(); old.deallocate(); wet.deallocate(); dry.deallocate(); line.deallocate(); least.deallocate(); box1.deallocate(); box2.deallocate() }
 
     func set(_ plan: SoundPlan) {
-        wish.withLock { $0.plan = plan; $0.serial += 1; kept.append(plan); if kept.count > 6 { kept.removeFirst() } }
+        wish.withLock { $0.plan = plan; $0.serial += 1; kept.append(($0.serial, plan)); let a = inHand.load(ordering: .acquiring), b = leaving.load(ordering: .acquiring), old = kept.count - 6; if old > 0 { kept = kept.enumerated().filter { $0.offset >= old || $0.element.serial == a || $0.element.serial == b }.map(\.element) } }
     }
     /// Another place in the song: nothing is left over from the last one.
     func clear() {
@@ -210,6 +213,7 @@ final class Crescendo: @unchecked Sendable {
                     before = was; fade = fading
                 } else { gain = p.gain * trim }
                 now = p
+                leaving.store(inHand.load(ordering: .relaxed), ordering: .releasing); inHand.store(w.serial, ordering: .releasing)
             }
             for p in 0..<pairs {
                 guard let l = at(p * 2) else { continue }

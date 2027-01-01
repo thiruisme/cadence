@@ -5,6 +5,12 @@
 import Observation
 import UIKit
 
+/// What a view listens to: it ends with the view.
+final class Listeners {
+    var all: [any NSObjectProtocol] = []
+    deinit { for o in all { NotificationCenter.default.removeObserver(o) } }
+}
+
 @MainActor @Observable
 final class Motion {
     static let shared = Motion()

@@ -27,7 +27,7 @@ final class Deck: @unchecked Sendable {
     private let out = Outlet()
     private var engine: AVAudioEngine?, node: AVAudioSourceNode?, rate = 0.0
     private var reader: (any DeckSource)?, next: Cue?, reading: Cue?, on = false, waiting = false, resting = 0, files: [DeckFile] = []
-    private let asked = Atomic<Int>(0)
+    private let asked = Atomic<Int>(0), begun = Atomic<Int>(0)          // the last wish of all, and the last that was for another song
     private var bands: [Band] = [], level = 0.0
     // A song that is still coming.
     private struct Opening { var cue: Cue, from: Double, wish: Int?, far: FarReader }
@@ -58,10 +58,10 @@ final class Deck: @unchecked Sendable {
 
     // ---------- What is wanted ----------
 
-    // Of several places asked for in one go only the last is gone to.
+    // Of several places asked for in one go only the last is gone to. A song is never passed over because of a place in it that was asked for right after.
     func play(_ c: Cue, from s: Double, wish n: Int, running: Bool) {
-        asked.store(n, ordering: .relaxed)
-        line.async { guard self.asked.load(ordering: .relaxed) == n else { return }; self.on = running; self.next = nil; if !running { self.rest() }; self.start(c, s, n) }
+        asked.store(n, ordering: .relaxed); begun.store(n, ordering: .relaxed)
+        line.async { guard self.begun.load(ordering: .relaxed) == n else { return }; self.on = running; self.next = nil; if !running { self.rest() }; self.start(c, s, n) }
     }
     func run() { line.async { self.on = true; self.go() } }
     func hold() { line.async { self.on = false; self.rest() } }
@@ -212,9 +212,10 @@ final class Deck: @unchecked Sendable {
     private func afresh() {
         guard let (c, s) = spot else { engine = nil; rate = 0; return }
         if reading?.serial != c.serial, let r = reading { next = r }
+        let wish = opening?.wish                              // somebody still waits to hear that it has come
         engine = nil; rate = 0; on = false
         out.open.store(false, ordering: .relaxed)
-        start(c, s)
+        start(c, s, wish)
         if reading != nil { say(.moved) }
     }
 
@@ -261,12 +262,12 @@ final class Deck: @unchecked Sendable {
             else if let n = next {
                 next = nil
                 start(n, 0, with: ahead.flatMap { $0.cue.serial == n.serial ? $0.far : nil })
-                if reading?.serial == n.serial { say(.began(n.serial)) }
+                if reading?.serial == n.serial { say(.began(n.serial)) } else { on = false; rest(); say(.ended(last.serial)) }          // it cannot be read: what is to be done then is not for the deck to say
             }
             else { reading = nil; on = false; rest(); say(.ended(last.serial)) }
             return
         }
-        guard on, !waiting else { return }
+        guard on, !waiting, reader != nil || reading != nil || !ring.drained else { return }          // with nothing left there is nothing to look for
         waiting = true
         let event = min(ring.coming(out.heard) ?? .infinity, reader == nil ? ring.left(out.heard) : (reader as? FarReader)?.isDry == true ? ring.left(out.poured) - 0.14 : .infinity)
         line.asyncAfter(deadline: .now() + max(0.01, min(1, event + 0.005))) { self.waiting = false; if self.on { self.fill() } }
@@ -351,7 +352,8 @@ final class Ring: @unchecked Sendable {
 final class Outlet: @unchecked Sendable {
     private struct Hands { var ring: Ring?, core: Crescendo?, serial = 0 }
     private let hands = OSAllocatedUnfairLock(initialState: Hands())
-    private var kept: [Ring] = [], cores: [Crescendo] = []               // nothing is let go on the sound's thread
+    private let taken = Atomic<Int>(0)                                    // which of them the sound's thread has in hand: while nothing plays it does not let go of it
+    private var kept: [(serial: Int, ring: Ring)] = [], cores: [Crescendo] = []               // nothing is let go on the sound's thread
     let open = Atomic<Bool>(false), volume = Atomic<Double>(1), lag = Atomic<Double>(0)
     var ear: (@Sendable (UnsafePointer<Float>, Int) -> Void)?
     // Where it is: this sample of the ring leaves the device at this moment.
@@ -361,7 +363,7 @@ final class Outlet: @unchecked Sendable {
 
     var ring: Ring? { hands.withLock { $0.ring } }
     var core: Crescendo? { hands.withLock { $0.core } }
-    func put(_ r: Ring?) { hands.withLock { $0.ring = r; $0.serial += 1; if let r { kept.append(r) }; if kept.count > 4 { kept.removeFirst(kept.count - 4) } } }
+    func put(_ r: Ring?) { hands.withLock { $0.ring = r; $0.serial += 1; if let r { kept.append(($0.serial, r)) }; let t = taken.load(ordering: .acquiring), old = kept.count - 4; if old > 0 { kept = kept.enumerated().filter { $0.offset >= old || $0.element.serial == t }.map(\.element) } } }
     func fit(_ c: Crescendo) { hands.withLock { $0.core = c; $0.ring = nil; $0.serial += 1; cores.append(c); if cores.count > 2 { cores.removeFirst() } } }
     func gain(_ g: Double, _ s: Int) { ring?.gain(g, s) }
 
@@ -384,11 +386,12 @@ final class Outlet: @unchecked Sendable {
     func pull(_ frames: Int, _ when: AudioTimeStamp, _ list: UnsafeMutableAudioBufferListPointer, _ silence: UnsafeMutablePointer<ObjCBool>, _ mute: Bool) {
         guard list.count > 1, let l = list[0].mData?.assumingMemoryBound(to: Float.self), let r = list[1].mData?.assumingMemoryBound(to: Float.self) else { return }
         var fresh = false
-        if let h = hands.withLockIfAvailable({ $0 }), h.serial != serial { serial = h.serial; fresh = h.ring !== ringNow; if fresh, opened > 0 { ring(ringNow, l, r, frames, down: true, now: true) } else if fresh { zero(l, r, frames) }; ringNow = h.ring; coreNow = h.core }
+        if let h = hands.withLockIfAvailable({ $0 }), h.serial != serial { serial = h.serial; fresh = h.ring !== ringNow; if fresh, opened > 0 { ring(ringNow, l, r, frames, down: true, now: true) } else if fresh { zero(l, r, frames) }; ringNow = h.ring; coreNow = h.core; taken.store(h.serial, ordering: .releasing) }
         let want = open.load(ordering: .relaxed)
+        if !fresh, want, opened == 0, let n = ringNow, n.clean, n.heard.load(ordering: .relaxed) == 0 { opened = 1 }          // it was made ready while nothing played
         if fresh {
             // The last of the old place has gone out, down to nothing; the new one comes in with the next stretch.
-            opened = ringNow?.clean == true ? 1 : 0
+            opened = want && ringNow?.clean == true ? 1 : 0
         } else if want || opened > 0 {
             ring(ringNow, l, r, frames, down: !want)
         } else {

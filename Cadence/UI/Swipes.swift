@@ -108,7 +108,7 @@ final class PageSwipe: UIGestureRecognizer, UIGestureRecognizerDelegate {
     private let mayGoBack: () -> Bool, back: (_ toLeft: Bool) -> Void
     private let leaves: (CGPoint) -> Bool                   // a place that is moved by hand itself
     private var from = CGPoint.zero, start: CGFloat = 0, hit: ListReach.Hit?, pulled: Pulled?, going = false, toLeft = false
-    private var trail: [(t: TimeInterval, x: CGFloat)] = []
+    private var trail: [(t: TimeInterval, x: CGFloat)] = [], finger: UITouch?          // the one that began it: any other is not listened to
     private static let edge: CGFloat = 44                   // begun this near the left edge, a swipe goes back whatever is there
 
     init(mayGoBack: @escaping () -> Bool, leaves: @escaping (CGPoint) -> Bool = { _ in false }, back: @escaping (Bool) -> Void) {
@@ -145,18 +145,19 @@ final class PageSwipe: UIGestureRecognizer, UIGestureRecognizerDelegate {
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
         guard state == .possible, let view, let t = touches.first, numberOfTouches <= 1, event.touches(for: self)?.count == 1 else { if state == .possible { state = .failed }; return }
+        finger = t
         from = t.location(in: view)
         if leaves(from) { state = .failed; return }
         hit = from.x > Self.edge ? ListReach.hit(from, in: view) : nil
         if hit?.spot.queue == nil { hit = nil; if !mayGoBack() { state = .failed } }
     }
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
-        guard let t = touches.first else { return }
+        guard let t = finger, touches.contains(t) else { return }
         if pulled != nil { pull(t); return }
         read(t, least: 16)
     }
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
-        guard let t = touches.first else { return }
+        guard let t = finger, touches.contains(t) else { return }
         if let p = pulled {
             pull(t)
             var speed: CGFloat = 0
@@ -172,7 +173,7 @@ final class PageSwipe: UIGestureRecognizer, UIGestureRecognizerDelegate {
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
         if let p = pulled { _ = p.end(speed: 0, dropped: true); pulled = nil; state = .cancelled } else { state = .failed }
     }
-    override func reset() { super.reset(); hit = nil; pulled = nil; trail = [] }
+    override func reset() { super.reset(); hit = nil; if let p = pulled { _ = p.end(speed: 0, dropped: true) }; pulled = nil; trail = []; finger = nil }
 
     private func read(_ t: UITouch, least: CGFloat) {
         guard state == .possible else { return }

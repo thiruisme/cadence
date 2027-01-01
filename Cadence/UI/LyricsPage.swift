@@ -21,6 +21,7 @@ private struct LyricsPage: View {
     let words: Lyric, track: Track, wide: Bool, insets: EdgeInsets
     private let player = Player.shared
     private let app = AppModel.shared
+    @Environment(\.scenePhase) private var phase
     @State private var at: Int?
     @State private var free = Date.distantPast                // until then a hand has it, and the page does not go along by itself
 
@@ -65,10 +66,10 @@ private struct LyricsPage: View {
         .simultaneousGesture(DragGesture(minimumDistance: 24).onChanged { g in if abs(g.translation.width) > abs(g.translation.height) * 1.6 { close() } })
         .accessibilityAction(.escape, close)
         .onDisappear { Smooth.shared.hold(false, by: player) }
-        // It wakes when the next line is due, and only while it plays.
-        .task(id: Turn(song: track.id, playing: player.isPlaying, seeks: player.seekSerial)) {
-            guard words.timed else { return }
-            while !Task.isCancelled {
+        // It wakes when the next line is due, and only while it plays and somebody can see it. The words of the song before wait for the new ones as they are.
+        .task(id: Turn(song: track.id, plays: player.current?.id, seen: phase == .active, playing: player.isPlaying, seeks: player.seekSerial)) {
+            guard words.timed, phase == .active else { return }
+            while !Task.isCancelled, player.current == track {
                 let t = player.time, now = words.line(at: t + 0.05)
                 if now != at { at = now }
                 guard player.isPlaying, let next = words.lines.first(where: { $0.at > t + 0.05 }) else { return }
@@ -76,7 +77,7 @@ private struct LyricsPage: View {
             }
         }
     }
-    private struct Turn: Equatable { let song: String, playing: Bool, seeks: Int }
+    private struct Turn: Equatable { let song: String, plays: String?, seen: Bool, playing: Bool, seeks: Int }
 
     private func close() { Haptics.shared.play(.tick); Lyrics.shared.open = false }
 
@@ -89,7 +90,7 @@ private struct LyricsPage: View {
                 .padding(.horizontal, 10).padding(.vertical, words.timed ? 4 : 1).background(on ? type.color : .clear, ignoresSafeAreaEdges: [])
             if words.timed {
                 text.frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
-                    .onTapGesture { free = .distantPast; at = i; player.seek(to: l.at); Haptics.shared.play(.tick) }
+                    .onTapGesture { guard player.current == track else { return }; free = .distantPast; at = i; player.seek(to: l.at); Haptics.shared.play(.tick) }
                     .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
             } else { text }
         }

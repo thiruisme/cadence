@@ -64,7 +64,7 @@ struct PanelHost: View {
                         .scaleEffect(small, anchor: app.wide ? .bottomTrailing : .bottom)
                         .frame(maxWidth: app.wide || geo.size.width > 560 ? 460 : .infinity).frame(maxWidth: .infinity, alignment: app.wide ? .trailing : .center).padding(.trailing, app.wide ? WideRoom.side : 0)
                         .offset(y: panels.pull)
-                        .highPriorityGesture(Self.pull, including: p.about.isDrawnOn ? .subviews : .all)
+                        .modifier(PutAway(all: true, by: p.about.isDrawnOn ? .subviews : .all))
                         .accessibilityAddTraits(.isModal)
                         .accessibilityAction(.escape) { panels.close() }
                         .id(p.id)
@@ -80,7 +80,12 @@ struct PanelHost: View {
     }
 
     /// What puts a panel away. One that is drawn on with a finger has it on its head alone.
-    static var pull: some Gesture { DragGesture(minimumDistance: 12, coordinateSpace: .global).onChanged(pulled).onEnded(let_go) }
+    fileprivate static var pull: some Gesture<DragGesture.Value> { DragGesture(minimumDistance: 12, coordinateSpace: .global).onChanged(pulled).onEnded(let_go) }
+    /// The system has taken the finger away: nobody let go, and the panel goes back to where it was.
+    fileprivate static func lost() {
+        let panels = Panels.shared
+        if panels.open != nil, panels.pull > 0 { withAnimation(.spring(response: 0.22, dampingFraction: 1)) { panels.pull = 0 } }
+    }
 
     private static func pulled(_ g: DragGesture.Value) {
         let panels = Panels.shared
@@ -103,6 +108,22 @@ private struct Offer {
     let act: () -> Void
 }
 
+/// Dragged down it is put away.
+struct PutAway: ViewModifier {
+    var all = false, by = GestureMask.all
+    @GestureState private var touched = false
+    func body(content: Content) -> some View {
+        let pull = PanelHost.pull.updating($touched) { _, on, _ in on = true }
+        Group { if all { content.highPriorityGesture(pull, including: by) } else { content.gesture(pull) } }
+            .onChange(of: touched) { _, on in if !on { PanelHost.lost() } }
+    }
+}
+
+/// What a panel was about is there no more: it goes too, and does not leave the page in the dark.
+private struct Gone: View {
+    var body: some View { Color.clear.frame(height: 1).onAppear { Panels.shared.close() } }
+}
+
 private struct PanelView: View {
     let about: Panels.About
     let above: CGFloat, foot: CGFloat, high: CGFloat
@@ -114,8 +135,8 @@ private struct PanelView: View {
     var body: some View {
         switch about {
         case .item(let n, let list): Inked(track: n.cover, name: n.title) { sheet($0, n, rows: offers(n, list)) }
-        case .playing: if let t = player.current { song(t, [[add([t], nil), favourite(t)], [sleep, equaliser]] + (Lyrics.shared.song == t && Lyrics.shared.now != nil ? [[lyrics]] : []) + [places(t)]) }
-        case .queued(let i): if let t = player.queued(i) { song(t, queueOffers(i, t)) }
+        case .playing: if let t = player.current { song(t, [[add([t], nil), favourite(t)], [sleep, equaliser]] + (Lyrics.shared.song == t && Lyrics.shared.now != nil ? [[lyrics]] : []) + [places(t)]) } else { Gone() }
+        case .queued(let i): if let t = player.queued(i) { song(t, queueOffers(i, t)) } else { Gone() }
         case .page(let n): PageChoices(node: n, foot: foot)
         case .sleep: SleepChoice(foot: foot)
         case .equaliser: CrescendoPanel(above: above, foot: foot, high: high)
@@ -123,16 +144,16 @@ private struct PanelView: View {
         case .listens: ListenBrainzChoice(foot: foot, high: high)
         case .privacy: PrivacyNote(foot: foot)
         case .serverNew: ServerEntry(foot: foot, high: high)
-        case .server(let id): if let s = Streams.shared.server(id) { ServerCard(server: s, foot: foot, high: high) }
-        case .serverAgain(let id): if let s = Streams.shared.server(id) { ServerEntry(to: s, again: s.found, foot: foot, high: high) }
-        case .serverAddress(let id): if let s = Streams.shared.server(id) { ServerEntry(to: s, foot: foot, high: high) }
+        case .server(let id): if let s = Streams.shared.server(id) { ServerCard(server: s, foot: foot, high: high) } else { Gone() }
+        case .serverAgain(let id): if let s = Streams.shared.server(id) { ServerEntry(to: s, again: s.found, foot: foot, high: high) } else { Gone() }
+        case .serverAddress(let id): if let s = Streams.shared.server(id) { ServerEntry(to: s, foot: foot, high: high) } else { Gone() }
         case .add(let tracks, let n): PlaylistChoice(tracks: tracks, node: n, foot: foot, high: high)
         case .name(let id, let tracks): Naming(id: id, tracks: tracks, above: app.wide ? 0 : above, foot: foot, high: high)
         case .delete(let id):
             if let n = library.node(keyPath: ["playlists", id]) {
                 Inked(track: n.cover, name: n.title) { sheet($0, n, note: n.children.isEmpty ? nil : "Songs are kept", rows: [[
                     Offer(title: "Delete", symbol: "trash.fill", label: "Delete \(n.title)") { delete(id) }, Offer(title: "Keep it", symbol: "arrow.uturn.backward") {}]]) }
-            }
+            } else { Gone() }
         }
     }
 

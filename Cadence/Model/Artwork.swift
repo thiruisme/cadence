@@ -50,7 +50,7 @@ final class ArtStore: Sendable {
     func cgImage(_ t: Track?, px: Int, _ priority: TaskPriority = .userInitiated) async -> CGImage? {
         guard let t, t.hasArt, !isBlank(t) else { return nil }
         let cg = await loader.load(t, px: px, priority)
-        if cg == nil, !t.isServed { blank.withLock { _ = $0.insert(t.artKey) } }          // a server's may only be out of reach
+        if cg == nil, !t.isServed, !Task.isCancelled { blank.withLock { _ = $0.insert(t.artKey) } }          // a server's may only be out of reach
         return cg
     }
     private func isBlank(_ t: Track) -> Bool { blank.withLock { $0.contains(t.artKey) } }
@@ -88,7 +88,7 @@ final class ArtStore: Sendable {
     }
 
     /// Out of sight the app keeps hardly any pictures: what is small in memory is left to play on.
-    func rest(_ on: Bool) { thumbs.hold(on ? 6 : PictureCache.full) }
+    func rest(_ on: Bool) { thumbs.hold(on ? 6 : PictureCache.full); PosterText.rest(on) }
 
     /// The colours a cover gives the app: an accent for the lists (its strongest hue, lifted until it reads on a dark screen), and
     /// five inks, led by the same hue. What counts is how much colour there is, not how much room it takes: a small strong
@@ -135,7 +135,7 @@ final class ArtStore: Sendable {
         }
         var p = Palette()
         let all = (0..<bins).map(around), order = all.indices.sorted { all[$0].w > all[$1].w }
-        guard let first = order.first, sum > 0.012 else { return p }
+        guard let first = order.first, sum > 0.012, all[first].k > 0 else { return p }          // a little colour everywhere, and nowhere enough to be one
         var c = hsb(all[first])
         // A dark yellow is seen as an olive green; printed as light as an ink it would be gold. So it goes towards the green it is seen as.
         if c.h > 0.11, c.h < 0.24, c.v < 0.6 { c.h += 0.09 * min(1, (0.6 - c.v) / 0.2) }
@@ -155,11 +155,13 @@ final class ArtStore: Sendable {
 /// The colours found so far, kept between runs. The number in the file's name goes up when the way of finding them changes.
 private final class PaletteBook: Sendable {
     private static let file = URL.cachesDirectory.appending(path: "inks-3.json")
+    private static let wrong: RGB = { let a = RGB(hue: 0, sat: 0.45, val: 0.95), l = a.luminance; guard l < 0.42 else { return a }; let m = (0.42 - l) / (1 - l); return RGB(a.r + (1 - a.r) * m, a.g + (1 - a.g) * m, a.b + (1 - a.b) * m) }()
     private let book: OSAllocatedUnfairLock<(all: [String: Palette], unsaved: Bool)>
     init() {
         for old in 1...2 { try? FileManager.default.removeItem(at: URL.cachesDirectory.appending(path: "inks-\(old).json")) }
         let kept = (try? Data(contentsOf: Self.file)).flatMap { try? JSONDecoder().decode([String: Palette].self, from: $0) }
-        book = .init(initialState: (kept ?? [:], false))
+        // Covers almost without colour were printed red once: those are looked at again.
+        book = .init(initialState: ((kept ?? [:]).filter { $0.value.accentRGB != Self.wrong }, false))
     }
     subscript(key: String) -> Palette? {
         get { book.withLock { $0.all[key] } }
@@ -191,21 +193,31 @@ private final class PictureCache: @unchecked Sendable {
 
 /// Reads and decodes covers, one request per cover and size however many rows ask for it.
 private actor ArtLoader {
-    private var running: [String: Task<CGImage?, Never>] = [:]
+    private struct Work { let task: Task<CGImage?, Never>, serial: Int; var wait = 1 }
+    private var running: [String: Work] = [:], serial = 0
 
     func load(_ t: Track, px: Int, _ priority: TaskPriority) async -> CGImage? {
         let k = "\(t.artKey)#\(px)"
-        if let task = running[k] { return await task.value }
-        let task = Task.detached(priority: priority) { await Self.decode(t, px: px) }
-        running[k] = task
-        let result = await task.value
-        running[k] = nil
+        let w: Work
+        if let r = running[k] { running[k]!.wait += 1; w = r } else {
+            serial += 1
+            w = Work(task: Task.detached(priority: priority) { await Self.decode(t, px: px) }, serial: serial)
+            running[k] = w
+        }
+        let result = await withTaskCancellationHandler { await w.task.value } onCancel: { Task { await self.leave(k, w.serial) } }
+        if running[k]?.serial == w.serial { running[k] = nil }
         return result
+    }
+    /// A row that is gone wants nothing any more. What nobody waits for is not worked out: a list that is pulled through would leave hundreds behind.
+    private func leave(_ k: String, _ n: Int) {
+        guard let r = running[k], r.serial == n else { return }
+        if r.wait > 1 { running[k]!.wait -= 1 } else { running[k] = nil; r.task.cancel() }
     }
 
     /// The cover, `px` pixels wide and as high. One that is not square is cut to its middle here, for everybody: lists, player, lock screen and colours.
     private static func decode(_ t: Track, px: Int) async -> CGImage? {
         var data: Data?
+        if Task.isCancelled { return nil }
         switch t.art {
         case .none: return nil
         case .file(let rel): data = try? Data(contentsOf: Library.musicRoot.appending(path: rel), options: .mappedIfSafe)
@@ -221,7 +233,7 @@ private actor ArtLoader {
             let short = max(1, min(img.size.width, img.size.height) * img.scale), k = min(1, CGFloat(px) / short) * img.scale
             return (img.preparingThumbnail(of: CGSize(width: max(1, (img.size.width * k).rounded()), height: max(1, (img.size.height * k).rounded()))) ?? img).cgImage.flatMap(square)
         }
-        guard let data, let src = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
+        guard !Task.isCancelled, let data, let src = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
         // The size is asked for by the longer side, and it is the shorter one that has to be large enough.
         let about = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any]
         let w = about?[kCGImagePropertyPixelWidth] as? Double ?? 1, h = about?[kCGImagePropertyPixelHeight] as? Double ?? 1

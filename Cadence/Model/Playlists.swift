@@ -87,7 +87,7 @@ final class Playlists {
         for s in Streams.shared.servers where !s.isAway && !p.songs.isEmpty {
             let there = p.songs.compactMap { lib.song($0.id, on: s.id) }
             guard there.count == p.songs.count else { continue }
-            Task { if let id = await Streams.shared.make(name, there, s.id) { touched["s/\(s.id)/\(id)"] = p.used } else { change { all.append(p) } } }
+            Task { if let id = await Streams.shared.make(name, there, s.id) { let k = "s/\(s.id)/\(id)"; touched[k] = p.used; if let i = all.firstIndex(where: { $0.id == k }) { all[i].used = p.used } } else { change { all.append(p) } } }
             return
         }
         change { all.append(p) }

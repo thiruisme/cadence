@@ -241,13 +241,13 @@ struct WideBrowse: View {
         .scrollPosition($at)
         .scrollIndicators(.hidden)
         .onScrollGeometryChange(for: Int.self) { [high = side + 66] g in max(0, Int((g.contentOffset.y + 24) / high)) } action: { _, now in place.row = now }
-        .onScrollPhaseChange { _, now in Smooth.shared.hold(now != .idle, by: app); if now == .interacting { place.chosen = nil } }
+        .onScrollPhaseChange { _, now in Smooth.shared.hold(now != .idle, by: place); if now == .interacting { place.chosen = nil } }
         .onChange(of: app.scrollRequest, initial: true) { _, request in
             guard let request, request.serial != app.answered, request.keys == node.keyPath else { return }
             app.answered = request.serial
             if let i = items.firstIndex(where: { $0.key == request.item }) ?? items.firstIndex(where: { $0.allTracks.contains { $0.id == request.item } }) { at.scrollTo(id: i / n, anchor: .center) }
         }
-        .onDisappear { Smooth.shared.hold(false, by: app) }
+        .onDisappear { Smooth.shared.hold(false, by: place) }
     }
 
     private func tile(_ n: Node, _ mark: String?, _ side: CGFloat, _ c: Palette) -> some View {

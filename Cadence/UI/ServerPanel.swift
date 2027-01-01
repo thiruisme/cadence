@@ -32,6 +32,7 @@ struct ServerEntry: View {
     @State private var ticket: Ticket?
     @State private var trouble: String?
     @State private var busy = false
+    @State private var work: Task<Void, Never>?
     @FocusState private var typing: Field?
     private enum Field { case address, user, password }
 
@@ -62,6 +63,7 @@ struct ServerEntry: View {
         .animation(.snappy(duration: 0.18), value: found)
         .animation(.snappy(duration: 0.18), value: doubt?.certificate)
         .animation(.snappy(duration: 0.18), value: unsure)
+        .onDisappear { work?.cancel() }                     // put away: what comes of it now opens nothing any more
         .onAppear { if let again { found = again; user = to?.account.user ?? "" } }
         .onChange(of: address) { trouble = nil }
         .onChange(of: password) { trouble = nil }
@@ -72,7 +74,7 @@ struct ServerEntry: View {
                 return
             }
             ticket = t
-            if (try? await all.enter(f, t)) != nil { done() } else if !Task.isCancelled { ticket = nil }
+            if (try? await all.enter(f, t)) != nil { if !Task.isCancelled { done() } } else if !Task.isCancelled { ticket = nil }
         }
         .task(id: found == nil) {
             guard found == nil, again == nil else { return }
@@ -86,7 +88,7 @@ struct ServerEntry: View {
         field("ADDRESS", $address, .address, p).keyboardType(.URL).textContentType(.URL).submitLabel(.go).onSubmit(look)
         ForEach(near.prefix(typing == nil ? 4 : 1)) { f in
             let ground = p.poster[1], type = p.over(ground).color
-            Button { take(f) } label: {
+            Button { work = Task { await take(f) } } label: {
                 HStack(spacing: 12) {
                     Text(f.name.uppercased()).font(.tall(28)).layoutPriority(1)
                     Spacer(minLength: 0)
@@ -102,29 +104,29 @@ struct ServerEntry: View {
     private func look() { look(address, nil) }
     private func look(_ a: String, _ trusted: Data?) {
         typing = nil; busy = true; trouble = nil
-        Task {
+        work = Task {
             defer { busy = false }
-            do { take(try await Finder.look(a, trusted: trusted)) }
+            do { await take(try await Finder.look(a, trusted: trusted)) }
             catch StreamError.unknown(let c, _) { doubt = (c, a) }
-            catch { trouble = words(error); Haptics.shared.play(.edge) }
+            catch { guard !Task.isCancelled else { return }; trouble = words(error); Haptics.shared.play(.edge) }
         }
     }
-    private func take(_ f: Found) {
+    private func take(_ f: Found) async {
+        guard !Task.isCancelled else { return }
         doubt = nil; trouble = nil
         guard let to, again == nil else { found = f; return }
         // The same server by another way, and no other: it is about to be given this one's key.
         guard f.kind == to.account.kind else { trouble = "Another server"; Haptics.shared.play(.edge); return }
-        typing = nil
-        Task {
-            busy = true; defer { busy = false }
-            do {
-                switch try await Streams.same(to.account, f.url, trusted: f.trusted) {
-                case .ours: use(f, to)
-                case .unsure: unsure = f
-                case .other: trouble = "Another server"; Haptics.shared.play(.edge)
-                }
-            } catch { trouble = words(error); Haptics.shared.play(.edge) }
-        }
+        typing = nil; busy = true; defer { busy = false }
+        do {
+            let same = try await Streams.same(to.account, f.url, trusted: f.trusted)
+            guard !Task.isCancelled else { return }
+            switch same {
+            case .ours: use(f, to)
+            case .unsure: unsure = f
+            case .other: trouble = "Another server"; Haptics.shared.play(.edge)
+            }
+        } catch { guard !Task.isCancelled else { return }; trouble = words(error); Haptics.shared.play(.edge) }
     }
     private func use(_ f: Found, _ to: Server, sure: Bool = false) {
         if let c = f.trusted { all.trust(to, c) }
@@ -180,10 +182,11 @@ struct ServerEntry: View {
     private func enter() {
         guard let f = found, !user.trimmingCharacters(in: .whitespaces).isEmpty else { return }
         typing = nil; busy = true; trouble = nil
-        Task {
+        work = Task {
             defer { busy = false }
-            do { try await all.enter(f, user: user, password: password); done() }
+            do { try await all.enter(f, user: user, password: password); if !Task.isCancelled { done() } }
             catch {
+                guard !Task.isCancelled else { return }
                 trouble = words(error); Haptics.shared.play(.edge)
                 if case .refused? = error as? StreamError { typing = .password }
             }
@@ -216,7 +219,7 @@ private struct Unproved: View {
         let p = AppModel.shared.chrome, ground = p.poster[4], type = p.over(ground).color
         VStack(alignment: .leading, spacing: 8) {
             Text(url.absoluteString).font(.note(14.5, .bold)).lineLimit(1).truncationMode(.middle)
-            Text(open ? "This address goes over the internet and is not encrypted. Others in this network could read your sign-in." : "\(kind) answers here, but could not show that it is your server. " + (url.scheme == "https" ? "It would get your sign-in." : "The line is not encrypted, and it would get your sign-in.")).font(.note(14.5, .medium))
+            Text(open ? "This address is not encrypted. Others in this network could read your sign-in." : "\(kind) answers here, but could not show that it is your server. " + (url.scheme == "https" ? "It would get your sign-in." : "The line is not encrypted, and it would get your sign-in.")).font(.note(14.5, .medium))
         }
         .foregroundStyle(type).fixedSize(horizontal: false, vertical: true)
         .padding(16).frame(maxWidth: .infinity, alignment: .leading).background(ground.color)

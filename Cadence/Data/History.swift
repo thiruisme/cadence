@@ -12,15 +12,20 @@ final class History {
     var shown = UserDefaults.standard.object(forKey: "playsShown") as? Bool ?? true { didSet { UserDefaults.standard.set(shown, forKey: "playsShown") } }
     var listed = UserDefaults.standard.bool(forKey: "playsListed") { didSet { UserDefaults.standard.set(listed, forKey: "playsListed") } }
 
+    @ObservationIgnored private var loading = false
     @ObservationIgnored private var written: [Book.Entry]?                  // as the book had them when the app was opened
     @ObservationIgnored private var since: [String: Count] = [:]            // and what has come since
     @ObservationIgnored private var counts: [String: Count] = [:]           // both, by what the songs are called in the library as it is now
     @ObservationIgnored private var sums: [String: Int] = [:]
 
+    /// Asked for again whenever the app comes to the front, for as long as it has not been read.
     func load() {
+        guard written == nil, !loading else { return }
+        loading = true
         Task {
+            defer { loading = false }
             // Before the phone has been unlocked for the first time the book cannot be read.
-            for wait in [0, 30, 120, 600] {
+            for wait in [0, 30, 60] {
                 try? await Task.sleep(for: .seconds(wait))
                 if let all = await Book.shared.ask(Book.entries) { written = all; since = since.filter { s in !all.contains { $0.id == s.key && $0.count.last >= s.value.last } }; settle(); return }
             }
@@ -41,8 +46,9 @@ final class History {
         version += 1
         Smart.shared.think()
     }
-    func heard(_ t: Track) {
-        let c = Count(plays: 1, last: Date.now.timeIntervalSince1970)
+    /// `began`: when this listen began. The book goes by that.
+    func heard(_ t: Track, _ began: Double) {
+        let c = Count(plays: 1, last: began)
         since[t.id] = Count(plays: (since[t.id]?.plays ?? 0) + 1, last: c.last)
         counts[t.id] = Count(plays: (counts[t.id]?.plays ?? 0) + 1, last: c.last); sums = [:]
         version += 1

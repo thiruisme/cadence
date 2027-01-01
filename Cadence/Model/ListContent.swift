@@ -204,7 +204,7 @@ struct ListContent: Sendable {
 
     @MainActor private static func sorted(_ src: [Node], by: Int, reverse: Bool) -> [Node] {
         if by == 0 && !reverse { return src }
-        func ordered(_ x: [Node]) -> [Node] {
+        @MainActor func ordered(_ x: [Node]) -> [Node] {
             if by == 0 { return x }
             func number(_ n: Node) -> Int { n.track.map { $0.discNo * 10_000 + $0.trackNo } ?? 0 }
             let title = places(x.map(\.title)), none = [Int](repeating: 0, count: x.count)
@@ -244,7 +244,17 @@ struct ListContent: Sendable {
     }
 
     /// The place of each of these names among all of them. Comparing names is slow, so it is done once for every different one, and not at every step of a sort.
-    private static func places(_ names: [String]) -> [Int] {
+    /// What was worked out last is remembered: how often a song was heard changes with every song, and the names do not.
+    @MainActor private static func places(_ names: [String]) -> [Int] {
+        guard names.count > 400 else { return worked(names) }
+        var h = Hasher(); h.combine(names); let k = h.finalize()
+        if let i = known.firstIndex(where: { $0.key == k && $0.places.count == names.count }) { let x = known.remove(at: i); known.append(x); return x.places }
+        let p = worked(names)
+        known.append((k, p)); if known.count > 6 { known.removeFirst() }
+        return p
+    }
+    @MainActor private static var known: [(key: Int, places: [Int])] = []
+    private static func worked(_ names: [String]) -> [Int] {
         var index: [String: Int] = [:], different: [String] = []
         let which = names.map { n in
             if let k = index[n] { return k }

@@ -7,11 +7,12 @@ import WidgetKit
 final class Glancer {
     static let shared = Glancer()
     private var told = Glance.read(), work: Task<Void, Never>?
+    private static let line = DispatchQueue(label: "cadence.glance", qos: .utility)          // one after the other, in the order they were told
 
     private init() {
         // An app that is put away for good falls silent. The widget has to know.
         NotificationCenter.default.addObserver(forName: UIApplication.willTerminateNotification, object: nil, queue: .main) { _ in
-            MainActor.assumeIsolated { if var g = Glancer.shared.told, g.playing { g.playing = false; Glancer.write(g, nil); WidgetCenter.shared.reloadTimelines(ofKind: Glance.kind) } }
+            MainActor.assumeIsolated { if var g = Glancer.shared.told, g.playing { g.playing = false; Glancer.line.sync { Glancer.write(g, nil) }; WidgetCenter.shared.reloadTimelines(ofKind: Glance.kind) } }
         }
     }
 
@@ -40,13 +41,23 @@ final class Glancer {
         work = nil
         guard g != told else { return }
         told = g
-        await Task.detached { [g, picture] in Self.write(g, picture) }.value
+        await put(g, picture)
+    }
+    private func put(_ g: Glance, _ picture: Data?) async {
+        await withCheckedContinuation { c in Self.line.async { Self.write(g, picture); c.resume() } }
         WidgetCenter.shared.reloadTimelines(ofKind: Glance.kind)
+    }
+    /// There is no song any more.
+    func gone() {
+        guard Glance.folder != nil, !Trial.on, told?.id != "" else { return }
+        work?.cancel(); work = nil
+        let g = Glance(title: "Cadence"); told = g
+        Task { await put(g, Data()) }
     }
 
     nonisolated private static func write(_ g: Glance, _ picture: Data?) {
         // It is looked at on a locked phone as well.
-        if let picture, let to = Glance.cover { try? picture.write(to: to, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]) }
+        if let picture, picture.isEmpty, let to = Glance.cover { try? FileManager.default.removeItem(at: to) } else if let picture, let to = Glance.cover { try? picture.write(to: to, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]) }
         if let to = Glance.file, let d = try? JSONEncoder().encode(g) { try? d.write(to: to, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]) }
     }
 }

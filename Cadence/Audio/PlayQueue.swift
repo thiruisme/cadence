@@ -147,16 +147,19 @@ struct PlayQueue: Sendable {
 
     // ---------- When the library has changed ----------
 
-    /// The songs as they are now (their names or covers may have changed). Those that are gone and still to come are left out.
+    /// The songs as they are now (their names or covers may have changed). Those that are gone are left out, but for the one that is playing.
     /// Returns whether anything is different.
     mutating func refresh(_ find: (String) -> Track?) -> Bool {
         var changed = false, gone = Set<Int>()
         for i in songs.indices {
             if let t = find(songs[i].id) { if !t.looks(like: songs[i]) { songs[i] = t; changed = true } } else { gone.insert(i) }
         }
-        guard !gone.isDisjoint(with: coming) else { return changed }
-        order = Array(order[...pos]) + coming.filter { !gone.contains($0) }
-        for i in gone where hand.removeValue(forKey: i) == nil && !order.contains(i) { out.insert(i) }
+        guard order.indices.contains(pos) else { return changed }
+        let now = order[pos]; gone.remove(now)
+        guard !gone.isDisjoint(with: order) else { return changed }
+        let past = order[..<pos].filter { !gone.contains($0) }
+        order = past + [now] + coming.filter { !gone.contains($0) }; pos = past.count
+        for i in gone { hand[i] = nil; if i < own { out.insert(i) } }
         return true
     }
 

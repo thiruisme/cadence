@@ -138,13 +138,13 @@ final class WaveView: UIView {
             if let still, t != nil { touching = true; caught = false; touchX = still; shown = now; if was { began = 0 } }          // and is no tap any more, once it has moved
             loading?.cancel()
             if let t {
-                loading = Task {
+                loading = Task { [weak self] in
                     // Known ones are there at once. While a new one is worked out it is a flat line, and not the last song's outline.
-                    let flat = Task { try? await Task.sleep(for: .milliseconds(250)); if !Task.isCancelled, self.track == t { self.peaks = nil; self.redraw(animated: true) } }
+                    let flat = Task { [weak self] in try? await Task.sleep(for: .milliseconds(250)); if !Task.isCancelled, let self, self.track == t { self.peaks = nil; self.redraw(animated: true) } }
                     var p = await WaveformStore.shared.peaks(for: t)
                     if p == nil, t.isServed, t.file == nil { _ = await FarState.shared.whole(t); if !Task.isCancelled { p = await WaveformStore.shared.peaks(for: t) } }          // flat until all of it is here
                     flat.cancel()
-                    guard !Task.isCancelled else { return }
+                    guard !Task.isCancelled, let self else { return }
                     peaks = p
                     redraw(animated: true)
                 }
@@ -252,6 +252,8 @@ final class WaveView: UIView {
 
     // ----- Moving with the song -----
 
+    deinit { loading?.cancel() }          // it may be waiting for a song that is still on its way
+
     override func didMoveToWindow() {
         super.didMoveToWindow()
         if window == nil { link?.invalidate(); link = nil } else {
@@ -262,11 +264,11 @@ final class WaveView: UIView {
 
     /// In the background nothing is drawn. iOS is not to be relied on for that: while a song plays it lets the display link run on.
     private var away = false { didSet { if away != oldValue { if away { letGo(landing: true) }; run() } } }
-    private var watch: [any NSObjectProtocol] = []
+    private let watch = Listeners()
     private func watchForeground() {
-        guard watch.isEmpty else { return }
+        guard watch.all.isEmpty else { return }
         for (name, gone) in [(UIApplication.didEnterBackgroundNotification, true), (UIApplication.willEnterForegroundNotification, false)] {
-            watch.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.away = gone } })
+            watch.all.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.away = gone } })
         }
     }
 

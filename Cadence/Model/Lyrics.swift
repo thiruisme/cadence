@@ -67,10 +67,11 @@ final class Lyrics {
     var open = false {                                       // they lie over the poster
         didSet {
             guard open != oldValue else { return }
-            covers = false
-            if open { Task { try? await Task.sleep(for: .milliseconds(400)); if open { covers = true } } }
+            covers = false; rest?.cancel()
+            if open { rest = Task { try? await Task.sleep(for: .milliseconds(400)); if !Task.isCancelled, open { covers = true } } }
         }
     }
+    @ObservationIgnored private var rest: Task<Void, Never>?
     private(set) var covers = false                          // and have come to rest: nothing under them has to be drawn
 
     /// The words of this song, read when the player shows it.

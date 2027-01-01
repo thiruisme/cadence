@@ -83,6 +83,7 @@ enum Rehearsal {
             case "ogg": await ogg()
             case "bad": await bad()
             case "away": await away()
+            case "open": await open()
             case "keep": await keep()
             case "mix": await mix()
             case "lists": await listsPart()
@@ -232,6 +233,23 @@ enum Rehearsal {
         player.step(1); player.step(1); player.step(-1)
         let m = await sounds(20) {}
         check(m != nil && player.current == a.allTracks[1], "changed one's mind meanwhile", "\(ms(m)), \(player.current?.title ?? "-")")
+    }
+
+    /// Both servers as if they were reached over the internet in the open, in another network: nothing goes out before the listener has said yes.
+    private static func open() async {
+        guard let a = album("Glass Harbour"), !far.servers.isEmpty else { return check(false, "the albums") }
+        far.forgetPassing(); await rest(0.6)
+        Wire.pretend.withLock { [p = Set(ports)] in $0 = p }
+        far.met(.free, "cafe", "", "at cafe", true)
+        let asked = await until(8) { far.servers.allSatisfy { if case .open = $0.mood { true } else { false } } }
+        check(asked != nil, "over an open line: it is asked first", ms(asked))
+        Panels.shared.show(.server(far.servers[0].id)); await rest(4)
+        check(await sounds(3) { player.playNode(a, shuffle: false) } == nil, "nothing plays before the answer")
+        for s in far.servers { far.vouch(s) }
+        let good = await until(8) { far.servers.allSatisfy { $0.mood == .fine } }
+        check(good != nil, "after a yes they are there", ms(good))
+        check(await sounds { player.playNode(a, shuffle: false) } != nil, "and it plays")
+        Panels.shared.close(); Wire.pretend.withLock { $0 = [] }
     }
 
     private static func away() async {

@@ -120,7 +120,8 @@ struct Loudness: Codable, Sendable {
         while let s = out.copyNextSampleBuffer() {
             if Task.isCancelled { reader.cancelReading(); return nil }
             guard let block = CMSampleBufferGetDataBuffer(s) else { continue }
-            let bytes = CMBlockBufferGetDataLength(block), at = rest.count
+            let bytes = CMBlockBufferGetDataLength(block) & ~3, at = rest.count
+            guard bytes > 0 else { continue }
             rest.append(contentsOf: repeatElement(0, count: bytes / 4))
             rest.withUnsafeMutableBytes { _ = CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: bytes, destination: $0.baseAddress! + at * 4) }
             var start = 0
@@ -195,7 +196,9 @@ final class EvenVolume {
         work = Task {
             for (i, t) in missing.enumerated() {
                 guard !Task.isCancelled, let url = t.file else { continue }          // one that is still coming is measured when it has come
-                let l = await Task.detached(priority: i == 0 ? .userInitiated : .utility) { await Loudness.measure(url) }.value
+                let one = Task.detached(priority: i == 0 ? .userInitiated : .utility) { await Loudness.measure(url) }
+                let l = await withTaskCancellationHandler { await one.value } onCancel: { one.cancel() }
+                if l == nil, Task.isCancelled { break }          // broken off: that says nothing of the song
                 if let l { known[name(t)] = l } else { tried.insert(name(t)) }
                 done(t)
             }

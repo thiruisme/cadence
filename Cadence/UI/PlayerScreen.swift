@@ -79,12 +79,13 @@ private struct Folding<Bar: View>: View {
 }
 
 /// What is laid over the poster belongs to one way it is laid out, and is gone while it folds.
+private extension EnvironmentValues { @Entry var shown = true }
 private struct Seen: ViewModifier {
     let when: Bool
     private let lift = Lift.shared
     func body(content: Content) -> some View {
         let on = lift.part == (when ? 1 : 0)
-        content.opacity(on ? 1 : 0).allowsHitTesting(on).accessibilityHidden(!on).animation(.easeOut(duration: on ? 0.16 : 0.05), value: on)
+        content.environment(\.shown, on).opacity(on ? 1 : 0).allowsHitTesting(on).accessibilityHidden(!on).animation(.easeOut(duration: on ? 0.16 : 0.05), value: on)
     }
 }
 
@@ -202,9 +203,11 @@ private struct Margins: View {
     private struct Clock: View {
         let left: Bool
         let look: Look
+        @Environment(\.shown) private var shown
         private let player = Player.shared
+        private var runs: Bool { AppModel.shared.playerOpen && player.isPlaying && shown && (AppModel.shared.wide || !Lyrics.shared.covers) }
         var body: some View {
-            TimelineView(.periodic(from: .now, by: AppModel.shared.playerOpen && player.isPlaying ? 0.5 : 3600)) { _ in      // out of sight, or while the song rests, it stands still
+            TimelineView(.periodic(from: .now, by: runs ? 0.5 : 3600)) { _ in      // out of sight, or while the song rests, it stands still
                 let _ = (player.seekSerial, player.change)
                 let t = player.time
                 Text(left ? "-" + formatTime(max(0, player.duration - t)) : formatTime(t))

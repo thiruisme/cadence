@@ -230,8 +230,9 @@ final class Player {
         q = PlayQueue(); setContext(nil)
         load(at: 0)                                           // with nothing in the queue: all that is open is closed
         change(false)
-        current = nil; change = TrackChange(serial: change.serial + 1)
+        current = nil; hasCurrent = false; change = TrackChange(serial: change.serial + 1)
         queueSerial += 1; queueUnsaved = true
+        armSaveTimer(); Glancer.shared.gone()
         UserDefaults.standard.removeObject(forKey: "player")
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
     }
@@ -320,7 +321,7 @@ final class Player {
             warm = warm.filter { urls.contains($0.key) }
             for u in urls where warm[u] == nil && armed?.url != u {
                 let made = await Task.detached(priority: .userInitiated) { Handed(Self.makePlayer(u)) }.value
-                guard queueSerial == serial else { return }              // the song or the queue has changed again: that change opens its own
+                guard queueSerial == serial, deck == nil else { return }              // the song or the queue has changed again: that change opens its own
                 if u != playingURL, armed?.url != u { warm[u] = made.player }
             }
         }
@@ -513,7 +514,7 @@ final class Player {
         fit()
         guard let track = q.current, let url = track.url else { av.replaceCurrentItem(with: nil); deck?.hold(); cue = nil; playingURL = nil; return }
         Streams.shared.look()
-        if let deck { load(track, url, at: start, on: deck); return }
+        if let deck { running?.stop(); load(track, url, at: start, on: deck); return }          // the other one has gone on to this song already
         pendingTime = start
         clock.set(start)
         itemDuration = nil
@@ -698,7 +699,9 @@ final class Player {
         if step(1) { return }
         // Nothing can be reached: it stands where it is, and goes on from there when it is asked to.
         isPlaying = false; interrupted = false
-        hold(); listenMark()
+        stalled = false; stall?.cancel(); stall = nil; stallSince = 0
+        hold(); pendingTime = at; playingURL = nil             // "play" asks for it anew
+        listenMark()
         updateNowPlaying(full: false)
         armSaveTimer(); saveState()
     }
@@ -900,10 +903,11 @@ final class Player {
         if awaitingPlayer { return }                          // it starts from there once it is open
         if held { held = false; if isPlaying { sound() } }
         if let deck { wish += 1; deck.seek(s, wish: wish); updateNowPlaying(full: false); return }
+        let serial = loadSerial                               // the next song may wait for its own beginning by then
         av.seek(to: CMTime(seconds: s, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { _ in
             Task { @MainActor in
                 let p = Player.shared
-                if p.pendingTime == s { p.clock.set(s); p.pendingTime = nil }
+                if p.loadSerial == serial, p.pendingTime == s { p.clock.set(s); p.pendingTime = nil }
                 p.updateNowPlaying(full: false)
             }
         }
@@ -997,7 +1001,7 @@ final class Player {
         if !now.sent, length >= 30 { now.sent = true; Scrobbler.shared.record(heard, startedAt: now.started) }
         guard !now.counted else { return }
         now.counted = true
-        if !Trial.on { History.shared.heard(heard); Served.shared.played(heard, now.started) }
+        if !Trial.on { History.shared.heard(heard, now.started); Served.shared.played(heard, now.started) }
         note("playing")
     }
     /// What is known of this listen goes into the book. A song that sounded for less than a second was only passed by.

@@ -15,7 +15,9 @@ final class Wardrobe {
     private var prints: [String: Credits] = [:]
     private var scores: [String: Score] = [:]
     private var maps: [String: SongMap] = [:]
-    private var loading: Set<String> = []
+    private struct Work { let serial: Int, stop: () -> Void }
+    private var serial = 0, plain: Set<String> = []                     // `plain`: covers that stand in for one which could not be had
+    private var loading: [String: Work] = [:]
     private var dressed: [String: Track] = [:]                          // the songs as they were when this was made for them
     struct Room: Equatable, Sendable { var title = CGSize.zero, print = Credits.Room() }
     private var fits: [String: Room] = [:]                              // the size each of these was made for
@@ -49,7 +51,8 @@ final class Wardrobe {
         scores = scores.filter { ids.contains($0.key) }
         maps = maps.filter { ids.contains($0.key) }
         dressed = dressed.filter { ids.contains($0.key) }
-        loading = loading.filter { !$0.hasPrefix("map ") || ids.contains(String($0.dropFirst(4))) }
+        plain = plain.filter { art.contains($0) }
+        for (k, w) in loading where k.hasPrefix("map ") && !ids.contains(String(k.dropFirst(4))) { w.stop(); loading[k] = nil }          // one may be waiting for a whole song
         Task { await SongMapStore.shared.only(tracks) }
     }
 
@@ -59,10 +62,12 @@ final class Wardrobe {
         dressed[t.id] = t
         let device = Carried(value: device), scale = scale
         let k = key(t)
-        make("cover " + k, unless: covers[k] != nil, .userInitiated) {
-            let image = await ArtStore.shared.cgImage(t, px: 1024) ?? Sleeve.image(Sleeve.name(t, ""), px: 1024)
-            return image.flatMap { Self.upload($0, device.value) }
-        } keep: { self.covers[k] = $0 }
+        // One made from the name, because the server could not be reached, gives way to the real one as soon as that can be had.
+        let again = plain.contains(k) && StreamDesk.shared.way != .none
+        make("cover " + k, unless: covers[k] != nil && !again, .userInitiated) { () -> (any MTLTexture, Bool)? in
+            let real = await ArtStore.shared.cgImage(t, px: 1024)
+            return (real ?? (again ? nil : Sleeve.image(Sleeve.name(t, ""), px: 1024))).flatMap { Self.upload($0, device.value) }.map { ($0, real != nil) }
+        } keep: { self.covers[k] = $0.0; if $0.1 || !t.isServed { self.plain.remove(k) } else { self.plain.insert(k) } }
         for (n, r) in rooms.enumerated() {
             let key = "\(n)|\(t.id)"
             if r.title.width > 0 {
@@ -85,11 +90,14 @@ final class Wardrobe {
     }
 
     private func make<T>(_ name: String, unless there: Bool, _ priority: TaskPriority, _ work: @escaping @Sendable () async -> T?, keep: @escaping @MainActor (T) -> Void) {
-        guard !there, !loading.contains(name) else { return }
-        loading.insert(name)
+        guard !there, loading[name] == nil else { return }
+        serial += 1
+        let n = serial, task = Task.detached(priority: priority) { Carried(value: await work()) }
+        loading[name] = Work(serial: n) { task.cancel() }
         Task {
-            let made = await Task.detached(priority: priority) { Carried(value: await work()) }.value
-            loading.remove(name)
+            let made = await task.value
+            guard loading[name]?.serial == n else { return }          // given up in the meantime
+            loading[name] = nil
             if let v = made.value { keep(v); changed?() }
         }
     }

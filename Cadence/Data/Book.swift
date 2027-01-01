@@ -86,7 +86,7 @@ final class Book: @unchecked Sendable {
     static let shared = Book(Library.dataDir.appending(path: "cadence.sqlite"))
     let file: URL
     private let line = DispatchQueue(label: "cadence.book", qos: .utility)
-    private var db: SQL?, bad = 0.0
+    private var db: SQL?, bad = 0.0, waiting: [@Sendable (SQL) throws -> Void] = []
     init(_ f: URL) { file = f }
 
     /// It cannot be read before the phone has been unlocked for the first time: then it is tried again, a little later.
@@ -98,6 +98,8 @@ final class Book: @unchecked Sendable {
             do {
                 db = try Schema.open(file)
                 if db == nil { log.error("book: it is of a newer version"); bad = .infinity }
+                let all = waiting; waiting = []
+                if let db { for f in all { run(f, db) } }
                 return db
             } catch let e as SQLError where e.code == SQLITE_NOTADB || e.code == SQLITE_CORRUPT {          // no database, or a damaged one: it is put aside, not written over
                 log.error("book: \(e.description, privacy: .public); put aside")
@@ -110,7 +112,13 @@ final class Book: @unchecked Sendable {
     }
     /// Later, without anybody waiting for it.
     func later(_ f: @escaping @Sendable (SQL) throws -> Void) {
-        line.async { guard let db = self.open() else { return }; do { try f(db) } catch { log.error("book: \(String(describing: error), privacy: .public)") } }
+        line.async {
+            guard let db = self.open() else { if self.bad < .infinity, self.waiting.count < 500 { self.waiting.append(f) }; return }          // for when it can be opened
+            self.run(f, db)
+        }
+    }
+    private func run(_ f: @Sendable (SQL) throws -> Void, _ db: SQL) {
+        do { try f(db) } catch { log.error("book: \(String(describing: error), privacy: .public)") }
     }
     /// With an answer; nil if there is none to be had.
     func ask<T: Sendable>(_ f: @escaping @Sendable (SQL) throws -> T) async -> T? {

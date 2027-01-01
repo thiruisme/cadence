@@ -51,6 +51,9 @@ final class ListenBrainz {
 
     func signOut() { lost(); Scrobbler.shared.isOn = false }
 
+    /// Before the phone has been unlocked for the first time the keychain gives nothing away.
+    func wake() { if account == nil, let a = Vault.read() { account = a; Scrobbler.shared.sync() } }
+
     /// The token is no longer good: a new one was made on the site. What is waiting goes on waiting.
     func lost() { account = nil; Vault.write(nil) }
 

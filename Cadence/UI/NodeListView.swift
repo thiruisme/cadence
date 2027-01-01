@@ -304,7 +304,7 @@ private struct NodePage: View {
             try? await Task.sleep(for: .milliseconds(120))
             let names = content.items.prefix(2000).map(\.title), big = setting.mode == .grid2          // as many as are remembered
             let work = Task.detached(priority: .userInitiated) { PosterText.warm(names, most: big ? 3 : 2, gap: big ? 4 : 3) }
-            for i in content.items where !Task.isCancelled { if let t = i.cover, ArtStore.shared.cachedPalette(t) == nil { _ = await ArtStore.shared.palette(t) } }
+            for i in content.items where !Task.isCancelled { if let t = i.cover, !t.isServed || StreamDesk.shared.way == .free, ArtStore.shared.cachedPalette(t) == nil { _ = await ArtStore.shared.palette(t) } }
             await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
         }
         .navigationTitle(node.title)

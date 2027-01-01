@@ -211,7 +211,7 @@ final class StageView: UIView {
         accessibilityHint = "Tap to go back to the list. Swipe sideways for another song, up or down for another album."
         wardrobe?.changed = { [weak self] in self?.wake() }
         for (name, gone) in [(UIApplication.didEnterBackgroundNotification, true), (UIApplication.willEnterForegroundNotification, false), (UIApplication.didBecomeActiveNotification, false)] {
-            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.away = gone; self?.refreshNeighbours() } }
+            watch.all.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.away = gone; self?.refreshNeighbours() } })
         }
         Motion.shared.changed = { [weak self] in self?.wake() }
         Lift.shared.moves = { [weak self] in self?.wake() }
@@ -261,6 +261,7 @@ final class StageView: UIView {
     }
 
     var isDrawing: Bool { active && window != nil }
+    private let watch = Listeners()
 
     /// With the app out of sight the songs change without covers, letters or maps being made ready for them. What is missing then is made on the way back.
     private var away = UIApplication.shared.applicationState == .background
@@ -292,7 +293,7 @@ final class StageView: UIView {
             link?.isPaused = true
             AppModel.shared.stageInTransit = false
             settleEverything()
-            render()                                      // left showing the right page, at rest, for when it rises again
+            if UIApplication.shared.applicationState != .background { render() }          // left showing the right page, at rest, for when it rises again
         }
     }
 
@@ -759,10 +760,11 @@ final class StageView: UIView {
 
         let x = slide.value / gapX, y = rise.value / gapY, turning = x != 0 || y != 0
         if AppModel.shared.turning != turning { AppModel.shared.turning = turning }
-        let whole = SIMD4<Float>(0, 0, W, H)
+        // With the queue standing open only the foot of the page shows. A good piece more is drawn, for the moment it comes down again.
+        let gone = Lift.shared.rested && !Lift.shared.aside ? max(0, min(H - 1, Float(Lift.shared.y) - 140)) : 0
         let me = add(act)
         if x == 0 && y == 0 {
-            s.strips = [StripDraw(window: whole, pages: [(me, .zero)])]
+            s.strips = [StripDraw(window: SIMD4(0, gone, W, H - gone), pages: [(me, .zero)])]
         } else if x != 0 {
             let beside = row.filter { abs(Float($0.key) + x) < 1.5 }.map { (slot: $0.key, page: add($0.value)) }
             let h = H / Float(Self.rows)
@@ -790,6 +792,7 @@ final class StageView: UIView {
             if still, Flight.shared.hides != Flight.player { s.hidden = SIMD4(middle.x - side / 2 + 1, middle.y - side / 2 + 1, middle.x + side / 2 - 1, middle.y + side / 2 - 1) }
             for c in stack.sorted(by: { abs($0.d) > abs($1.d) }) where abs(c.d) < 2 {
                 let (oy, size) = lie(c.d)
+                if gone > 0, middle.y + oy + side * size / 2 < gone { continue }
                 let shows: SIMD4<Float>? = !still || c.d == 0 ? nil : c.d < 0 ? SIMD4(0, 0, W, middle.y - side / 2 + 1) : SIMD4(0, middle.y + side / 2 - 1, W, H)
                 let fade = c.act == nil && c.d * Float(way[1]) > 1 ? fresh : 1
                 card(c.act, c.track, at: middle + SIMD2(0, oy), size, back: abs(c.d), away: abs(c.d), fade: fade, window: shows)

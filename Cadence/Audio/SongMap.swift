@@ -143,7 +143,8 @@ actor SongMapStore {
         while let sample = output.copyNextSampleBuffer() {
             if Task.isCancelled { reader.cancelReading(); return nil }
             guard let block = CMSampleBufferGetDataBuffer(sample) else { continue }
-            let length = CMBlockBufferGetDataLength(block)
+            let length = CMBlockBufferGetDataLength(block) & ~3
+            guard length > 0 else { continue }
             let at = pending.count
             pending.append(contentsOf: repeatElement(0, count: length / 4))
             pending.withUnsafeMutableBytes { _ = CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: length, destination: $0.baseAddress! + at * 4) }

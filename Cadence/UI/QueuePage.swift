@@ -31,8 +31,13 @@ final class Lift {
     @ObservationIgnored private var over = false
     private static let enough: CGFloat = 48
 
+    /// It stands open, and nobody has hold of it: most of the page is off the top of the screen then, and need not be drawn.
+    @ObservationIgnored private(set) var rested = false { didSet { if rested != oldValue, !aside { moves() } } }
+    @ObservationIgnored private var inHand = false
+
     /// A finger has it.
     func began() {
+        inHand = true; rested = false
         from = min(most, max(0, seen()))
         over = false
         var still = Transaction(); still.disablesAnimations = true
@@ -53,6 +58,7 @@ final class Lift {
     func show() { go(true) }
     func close() { if open || bare { go(false) } }
     private func go(_ up: Bool, _ speed: CGFloat = 0) {
+        inHand = false; rested = false
         open = up
         if up { bare = true }
         let to = up ? most : 0, way = to - y, push = abs(way) > 1 ? min(14, max(0, -speed / way)) : 0
@@ -81,9 +87,10 @@ final class Lift {
     private func settled() {
         Smooth.shared.hold(false, by: self)
         if !open, y == 0 { bare = false }
+        if open, !inHand { rested = true }
     }
     /// The player goes down: its page lies flat again by the time it is gone. Called inside that animation.
-    func drop() { link?.invalidate(); link = nil; open = false; y = 0; Smooth.shared.hold(false, by: self) }
+    func drop() { inHand = false; rested = false; link?.invalidate(); link = nil; open = false; y = 0; Smooth.shared.hold(false, by: self) }
     func dropped() { if !open { bare = false } }
 }
 
@@ -185,7 +192,7 @@ private struct QueueList: View {
         if lift.bare { withAnimation(.snappy(duration: 0.24)) { take() }; return }
         later = Task {
             try? await Task.sleep(for: .milliseconds(400))
-            while !Task.isCancelled, app.stageInTransit { try? await Task.sleep(for: .milliseconds(120)) }
+            for _ in 0..<25 where !Task.isCancelled && app.stageInTransit { try? await Task.sleep(for: .milliseconds(120)) }
             if !Task.isCancelled { take() }
         }
     }
