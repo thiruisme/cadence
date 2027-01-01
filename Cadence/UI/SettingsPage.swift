@@ -7,7 +7,7 @@ import SwiftUI
 
 struct SettingsPage: View {
     static let key = "\u{1f}settings"
-    enum Page: String, CaseIterable { case playback = "Playback", display = "Display", library = "Library", servers = "Servers", downloads = "Downloads" }
+    enum Page: String, CaseIterable { case playback = "Playback", colours = "Colours", display = "Display", library = "Library", servers = "Servers", downloads = "Downloads" }
 
     let page: Page?                                          // nil: the first one
     private let app = AppModel.shared
@@ -41,6 +41,7 @@ struct SettingsPage: View {
                         Rectangle().fill(p.pale.opacity(0.16)).frame(width: 1)
                         VStack(spacing: 0) {
                             title(chosen.rawValue, p, p.poster[1], geo.safeAreaInsets.top, back: false)
+                            if chosen == .colours { Example(p: p, side: WideRoom.side) }
                             ScrollView { lines(chosen, p).padding(.bottom, 12) }.scrollIndicators(.hidden).contentMargins(.bottom, WideRoom.foot, for: .automatic).id(chosen)
                                 .padding(.trailing, WideRoom.side)
                         }
@@ -48,6 +49,7 @@ struct SettingsPage: View {
                 } else {
                     VStack(spacing: 0) {
                         title(page?.rawValue ?? "Settings", p, head, geo.safeAreaInsets.top)
+                        if page == .colours { Example(p: p) }          // it stays in sight, whatever is pulled under it
                         if let page {
                             ScrollView { lines(page, p).padding(.bottom, 12) }
                                 .scrollIndicators(.hidden).scrollPosition($place)
@@ -109,6 +111,7 @@ struct SettingsPage: View {
     @ViewBuilder private func lines(_ x: Page, _ p: Palette) -> some View {
         switch x {
         case .playback: PlaybackLines(p: p)
+        case .colours: ColourLines(p: p)
         case .display: DisplayLines(p: p)
         case .library: LibraryLines(p: p)
         case .servers: ServerLines(p: p)
@@ -142,6 +145,7 @@ private struct First: View {
     }
     private func value(_ x: SettingsPage.Page) -> String {
         switch x {
+        case .colours: Colours.shared.style.name + (Colours.shared.pick == .strongest ? "" : ", " + Colours.shared.pick.name)
         case .library: library.scanning ? "Checking" : plural(library.trackCount, "song")
         case .servers: far.servers.first { $0.mood != .fine }.map(ServerLines.state) ?? (far.servers.count > 1 ? "\(far.servers.count)" : far.servers.first?.account.server ?? "None")
         case .downloads: Smart.shared.on ? "Smart" : ""
@@ -161,6 +165,73 @@ private struct PlaybackLines: View {
             if tone.on { Headroom(p: p) }
             Turns("Lyrics", lyrics.on, p) { lyrics.on.toggle() }
             Turns("Device in player", output.shown, p) { output.shown.toggle() }
+        }
+    }
+}
+
+/// The song the colours are shown on: the one that plays, or else the first album there is.
+@MainActor private var shown: Track? { Player.shared.current ?? Library.shared.root.child(key: "albums")?.children.lazy.compactMap(\.cover).first { $0.hasArt } }
+
+/// A poster as it is printed now.
+private struct Example: View {
+    let p: Palette
+    var side: CGFloat = 0                                    // what the clock keeps for itself at the right
+    private static let high: CGFloat = 176
+    var body: some View {
+        let t = shown, name = t?.albumName ?? "Cadence"
+        Inked(track: t, name: name) { c in
+            let look = Look(c, name: name, number: t?.trackNo ?? 0)
+            HStack(spacing: 0) {
+                ZStack { PatternView(look: look); CoverTile(track: t, name: name, side: Self.high * 0.74) }.frame(width: Self.high)
+                VStack(alignment: .leading, spacing: 8) {
+                    PosterText(text: t?.title ?? name, most: 3, gap: 5).fill(look.type.color)
+                    if let t { Text(t.artistName).font(.note(15)).lineLimit(1).foregroundStyle(look.type.color).dynamicTypeSize(...DynamicTypeSize.xxxLarge) }
+                }
+                .padding(EdgeInsets(top: 14, leading: 14, bottom: 14, trailing: 16 + side)).frame(maxWidth: .infinity, maxHeight: .infinity).background(look.block.color)
+            }
+            .frame(height: Self.high)
+        }
+        .accessibilityElement(children: .ignore).accessibilityLabel("The colours on \(t?.title ?? name)")
+    }
+}
+
+/// Each choice is printed in the colours it gives this cover.
+private struct ColourLines: View {
+    let p: Palette
+    private let chosen = Colours.shared
+    @State private var looked = 0
+    var body: some View {
+        let t = shown, _ = looked
+        VStack(spacing: 0) {
+            tiles("Style", 4, Style.allCases.map { s in (s.name, "", t.flatMap { ArtStore.shared.palette($0, chosen.pick, s) }) }, chosen.style.rawValue) { chosen.choose(Style(rawValue: $0)!, chosen.pick) }
+            Color.clear.frame(height: 12)
+            tiles("Picked by", 3, Pick.allCases.map { k in (k.name, k.what, t.flatMap { ArtStore.shared.palette($0, k, chosen.style) }) }, chosen.pick.rawValue) { chosen.choose(chosen.style, Pick(rawValue: $0)!) }
+        }
+        .task(id: t?.artKey) { if let t { await ArtStore.shared.look(t); looked += 1 } }
+    }
+
+    @Environment(\.dynamicTypeSize) private var size
+    private func tiles(_ title: String, _ across: Int, _ all: [(name: String, what: String, inks: Palette?)], _ now: Int, _ choose: @escaping (Int) -> Void) -> some View {
+        VStack(spacing: 0) {
+            Line(title, "", p, 42, ruled: title != "Style") { EmptyView() }.accessibilityAddTraits(.isHeader)
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: size.isAccessibilitySize ? 2 : across), spacing: 10) {
+                ForEach(all.indices, id: \.self) { i in
+                    let on = i == now, c = all[i].inks ?? p
+                    Button { Haptics.shared.play(.tick); choose(i) } label: {
+                        VStack(spacing: 5) {
+                            VStack(spacing: 0) {
+                                c.base
+                                HStack(spacing: 0) { c.shade; c.hot; c.pale }.frame(height: 14)
+                            }
+                            .frame(height: 46).padding(4).overlay { Rectangle().strokeBorder(p.pale.opacity(on ? 1 : 0), lineWidth: 2) }
+                            Text(all[i].name).font(.footnote).lineLimit(1).minimumScaleFactor(0.7).foregroundStyle(p.pale.opacity(on ? 1 : 0.7))
+                        }
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(Pressed(shrink: true)).accessibilityLabel("\(title), \(all[i].name)").accessibilityHint(all[i].what).accessibilityAddTraits(on ? .isSelected : [])
+                }
+            }
+            .padding(.horizontal, SettingsPage.edge - 4)
         }
     }
 }
@@ -379,8 +450,10 @@ private struct Headroom: View {
 struct Switch: View {
     let on: Bool, inks: Palette
     var body: some View {
-        Rectangle().fill(on ? inks.base : inks.pale.opacity(0.22)).frame(width: 54, height: 30)
-            .overlay(alignment: on ? .trailing : .leading) { Rectangle().fill(on ? (inks.poster[3].contrast(inks.poster[0]) > 1.8 ? inks.pale : inks.ink) : inks.pale.opacity(0.7)).frame(width: 24, height: 24).padding(3) }
+        // A cover's own colour may be as dark as the page (Style.natural): then it is the pale one.
+        let seen = inks.poster[0].contrast(inks.poster[4]) > 1.9, knob = seen && inks.poster[3].contrast(inks.poster[0]) > 1.8 ? inks.pale : inks.ink
+        Rectangle().fill(on ? (seen ? inks.base : inks.pale) : inks.pale.opacity(0.22)).frame(width: 54, height: 30)
+            .overlay(alignment: on ? .trailing : .leading) { Rectangle().fill(on ? knob : inks.pale.opacity(0.7)).frame(width: 24, height: 24).padding(3) }
             .animation(.snappy(duration: 0.14), value: on)
     }
 }

@@ -193,6 +193,15 @@ final class AppModel {
         }
     }
 
+    /// The covers are printed in another way from now on: what is in sight goes over to it like to another song.
+    func restyle() {
+        let t = Player.shared.current
+        guard let p = ArtStore.shared.cachedPalette(t) else { trackChanged(); return }
+        palette = p; chrome = p
+        keepColours()
+    }
+    private func keepColours() { if let data = try? JSONEncoder().encode(palette) { UserDefaults.standard.set(data, forKey: "palette-3") } }       // so the next launch opens in these colours at once
+
     /// From one song's colours to the next one's.
     static let blend = Animation.easeInOut(duration: 0.5)
 
@@ -221,7 +230,7 @@ final class AppModel {
         if listedID != id { listedID = id }
         guard chrome != palette else { return }
         if playerOpen && Panels.shared.open == nil && !Lift.shared.bare || !greeted { chrome = palette } else { withAnimation(Self.blend) { chrome = palette } }       // under the player nobody sees them change; and at launch the mini player, only just arriving, would miss an animated change
-        if let data = try? JSONEncoder().encode(palette) { UserDefaults.standard.set(data, forKey: "palette-3") }       // so the next launch opens in these colours at once
+        keepColours()
     }
 
     // ---------- Picking up where the last run stopped ----------
@@ -250,6 +259,7 @@ final class AppModel {
         if let i = Trial.words.firstIndex(of: "-settings") { path = [NodePath(keys: [SettingsPage.key])] + (Trial.words.dropFirst(i + 1).first.flatMap(SettingsPage.Page.init).map { [NodePath(keys: [SettingsPage.key, $0.rawValue])] } ?? []) }
         if let i = Trial.words.firstIndex(of: "-with"), let name = Trial.words.dropFirst(i + 1).first, let n = Library.shared.root.child(key: "albums")?.children.first(where: { $0.title.localizedCaseInsensitiveContains(name) }) {          // an album put on, unheard
             Player.shared.level = 0; Player.shared.playNode(n, shuffle: false); trackChanged()
+            if Trial.has("-up") { playerOpen = true; if Trial.has("-queue") { Task { try? await Task.sleep(for: .seconds(2)); Lift.shared.show() } } }
         }
         if Trial.has("-arrange"), let n = Library.shared.node(keyPath: path.last?.keys ?? []) { ArrangePage.open(n) }
         if Trial.has("-panel"), let n = path.last.flatMap({ Library.shared.node(keyPath: $0.keys) }) { Panels.shared.show(.page(n)) }
@@ -258,6 +268,7 @@ final class AppModel {
         if Trial.has("-equaliser") { Panels.shared.show(.equaliser) }
         if Trial.has("-smart") { Task { try? await Task.sleep(for: .seconds(1)); log.info("REHEARSE smart \(Smart.shared.on) \(UserDefaults.standard.bool(forKey: "smartOn")) \(String(describing: Smart.shared.stock)) \(String(describing: Smart.shared.known))") } }
         if Trial.has("-server") { Task { try? await Task.sleep(for: .seconds(1)); Panels.shared.show(Trial.has("-newserver") ? .serverNew : (Trial.has("-last") ? Streams.shared.servers.last : Streams.shared.servers.first).map { .server($0.id) } ?? .serverNew) } }
+        if let i = Trial.words.firstIndex(of: "-mix"), let v = Optional(Trial.words.dropFirst(i + 1).prefix(2).compactMap { Int($0) }), v.count == 2, let s = Style(rawValue: v[0]), let k = Pick(rawValue: v[1]) { Colours.shared.choose(s, k) }
         if Trial.has("-pretend") { Streams.shared.trialServer() }          // a server that is nowhere, for the pages that only come with one
         if Trial.has("-tone") { Sound.shared.turn(true) }
         if Trial.has("-crescendo") { Task { try? await Task.sleep(for: .seconds(3)); Player.shared.trialCrescendo() } }

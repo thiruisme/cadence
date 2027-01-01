@@ -62,14 +62,14 @@ struct Inked<Content: View>: View {
     let track: Track?
     let name: String
     @ViewBuilder let content: (Palette) -> Content
-    @State private var found: (key: String, palette: Palette)?
+    @State private var found: (key: String, turn: Int, palette: Palette)?
 
     var body: some View {
-        let kept = ArtStore.shared.cachedPalette(track), key = track?.artKey ?? ""
-        content(kept ?? (found?.key == key ? found?.palette : nil) ?? Palette.named(name))
-            .task(id: key) {
+        let turn = Colours.shared.turn, kept = ArtStore.shared.cachedPalette(track), key = track?.artKey ?? ""
+        content(kept ?? (found?.key == key && found?.turn == turn ? found?.palette : nil) ?? ArtStore.shared.named(name))
+            .task(id: "\(turn) \(key)") {
                 // Asked for even if someone else has found the colours by now: this view was drawn without them.
-                if kept == nil, track != nil { found = (key, await ArtStore.shared.palette(track)) }
+                if kept == nil, track != nil { found = (key, turn, await ArtStore.shared.palette(track)) }
             }
     }
 }

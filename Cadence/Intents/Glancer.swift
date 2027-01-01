@@ -25,6 +25,9 @@ final class Glancer {
         work = Task { try? await Task.sleep(for: .milliseconds(250)); if !Task.isCancelled { await now() } }
     }
 
+    /// The song is the same and its colours are not.
+    func restyle() { told = nil; tell() }
+
     func now() async {
         guard Glance.folder != nil, !Trial.on, let t = Player.shared.current else { return }
         let new = told?.id != t.id || told?.title != t.title

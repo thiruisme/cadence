@@ -362,7 +362,7 @@ private struct NodePage: View {
             if let t = item.track { return (c.poster[bands || setting.mode == .compact ? (t.id == playing ? 4 : 3) : 3], nil) }
             guard bands else { return (c.poster[3], nil) }
             let known = ArtStore.shared.cachedPalette(item.cover)
-            return (Look(known ?? Palette.named(item.title), name: item.title).type, known == nil ? item.cover : nil)
+            return (Look(known ?? ArtStore.shared.named(item.title), name: item.title).type, known == nil ? item.cover : nil)
         }
     }
 
@@ -551,7 +551,7 @@ private struct InTurn<Tile: View>: View {
     @State private var id = UUID()
     var body: some View {
         if ready { tile() } else {
-            Look(ArtStore.shared.cachedPalette(item.cover) ?? Palette.named(item.title), name: item.title).block.color
+            Look(ArtStore.shared.cachedPalette(item.cover) ?? ArtStore.shared.named(item.title), name: item.title).block.color
                 .onAppear { Smooth.shared.later(id) { ready = true } }
                 .onDisappear { Smooth.shared.never(id) }
         }

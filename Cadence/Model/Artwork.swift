@@ -57,17 +57,33 @@ final class ArtStore: Sendable {
 
     func cachedPalette(_ t: Track?) -> Palette? {
         guard let t else { return nil }
-        return !t.hasArt || isBlank(t) ? Palette.named(t.albumName) : palettes[t.artKey]
+        return !t.hasArt || isBlank(t) ? named(t.albumName) : palettes[t.artKey]
     }
+    /// Music without a cover: colours from the album's name, in the style that is set.
+    func named(_ name: String) -> Palette { palettes.worn(name) }
 
     func palette(_ t: Track?, _ priority: TaskPriority = .userInitiated) async -> Palette {
         guard let t else { return Palette() }
-        guard t.hasArt else { return Palette.named(t.albumName) }
+        guard t.hasArt else { return named(t.albumName) }
         if let hit = palettes[t.artKey] { return hit }
-        guard let cg = await cgImage(t, px: 160, priority) else { return Palette.named(t.albumName) }
+        guard let cg = await cgImage(t, px: 160, priority) else { return named(t.albumName) }
         let p = Self.colours(of: cg)
         palettes[t.artKey] = p
-        return p
+        // The other ways take ten times as long: nobody waits for them who does not use them.
+        if palettes.isPlain { Task.detached(priority: .utility) { [palettes] in palettes.keep(t.artKey, Picker.all(cg)) }; return p }
+        palettes.keep(t.artKey, await Task.detached(priority: priority) { Picker.all(cg) }.value)
+        return palettes[t.artKey] ?? p
+    }
+
+    /// Which of the ways of finding colours is used, and how they are printed. What was found on the covers stays; only the inks are made anew.
+    func print(_ pick: Pick, _ style: Style) { palettes.print(pick, style) }
+    /// A cover as another choice would print it, for the page where that is chosen; nil as long as it has not been looked at in all of the ways.
+    func palette(_ t: Track, _ pick: Pick, _ style: Style) -> Palette? { !t.hasArt || isBlank(t) ? Palette.worn(t.albumName, style) : palettes.mixed(t.artKey, pick, style) }
+    /// Looks at a cover in all of the ways, if that has not been done.
+    func look(_ t: Track, _ priority: TaskPriority = .userInitiated) async {
+        guard t.hasArt, !palettes.isWhole(t.artKey), let cg = await cgImage(t, px: 160, priority) else { return }
+        if palettes.plain(t.artKey) == nil { palettes[t.artKey] = Self.colours(of: cg) }
+        palettes.keep(t.artKey, await Task.detached(priority: priority) { Picker.all(cg) }.value)
     }
 
     /// Finds the colours of every cover that has none yet, one after the other, so that pages open in their own. `tracks`: all there are.
@@ -75,10 +91,10 @@ final class ArtStore: Sendable {
         let task = Task.detached(priority: .utility) { [self] in
             let all = Set(tracks.map(\.artKey))
             var seen = Set<String>(), new = 0
-            for t in tracks where t.hasArt && seen.insert(t.artKey).inserted && palettes[t.artKey] == nil {
+            for t in tracks where t.hasArt && seen.insert(t.artKey).inserted && !palettes.isWhole(t.artKey) {
                 guard !Task.isCancelled else { return }
                 if t.isServed, StreamDesk.shared.way != .free { continue }          // a cover from a server is only fetched ahead where that costs nothing
-                _ = await palette(t, .utility)
+                await look(t, .utility)
                 new += 1
                 if new % 60 == 0 { palettes.save(only: all) }          // a large library takes a while, and may be left before the end
             }
@@ -133,49 +149,97 @@ final class ArtStore: Sendable {
             if h < 0 { h += 6 }
             return (h / 6, hi <= 0 ? 0 : d / hi, hi)
         }
-        var p = Palette()
         let all = (0..<bins).map(around), order = all.indices.sorted { all[$0].w > all[$1].w }
-        guard let first = order.first, sum > 0.012, all[first].k > 0 else { return p }          // a little colour everywhere, and nowhere enough to be one
-        var c = hsb(all[first])
-        // A dark yellow is seen as an olive green; printed as light as an ink it would be gold. So it goes towards the green it is seen as.
-        if c.h > 0.11, c.h < 0.24, c.v < 0.6 { c.h += 0.09 * min(1, (0.6 - c.v) / 0.2) }
-        var a = RGB(hue: c.h, sat: min(0.9, max(0.45, c.s)), val: 0.95)
-        if a.luminance < 0.42 { let m = (0.42 - a.luminance) / (1 - a.luminance); a = RGB(a.r + (1 - a.r) * m, a.g + (1 - a.g) * m, a.b + (1 - a.b) * m) }
-        p.accentRGB = a
+        guard let first = order.first, sum > 0.012, all[first].k > 0 else { return Palette() }          // a little colour everywhere, and nowhere enough to be one
+        let c = hsb(all[first])
         var second: Double?
         for other in order where all[other].w > all[first].w * 0.07 {
             let gap = min(abs(other - first), bins - abs(other - first))
             if gap >= 8 { second = hsb(all[other]).h; break }
         }
+        return Palette.print(hue: c.h, sat: c.s, val: c.v, second: second)
+    }
+}
+
+extension Palette {
+    /// The poster's inks and the accent for a colour as it is on the cover, and a second hue if there is one.
+    static func print(hue: Double, sat: Double, val: Double, second: Double?) -> Palette {
+        var c = (h: hue, s: sat, v: val), p = Palette()
+        // A dark yellow is seen as an olive green; printed as light as an ink it would be gold. So it goes towards the green it is seen as.
+        if c.h > 0.11, c.h < 0.24, c.v < 0.6 { c.h += 0.09 * min(1, (0.6 - c.v) / 0.2) }
+        var a = RGB(hue: c.h, sat: min(0.9, max(0.45, c.s)), val: 0.95)
+        if a.luminance < 0.42 { let m = (0.42 - a.luminance) / (1 - a.luminance); a = RGB(a.r + (1 - a.r) * m, a.g + (1 - a.g) * m, a.b + (1 - a.b) * m) }
+        p.accentRGB = a
         p.poster = Palette.inks(hue: c.h, sat: c.s * 1.2, val: c.v * 1.2, second: second)
         return p
     }
 }
 
-/// The colours found so far, kept between runs. The number in the file's name goes up when the way of finding them changes.
+/// The colours found so far, kept between runs: as Cadence prints them by itself, and beside that what each of the ways has found. The inks
+/// of another choice are made from that when they are asked for. The number in a file's name goes up when the way of finding them changes.
 private final class PaletteBook: Sendable {
     private static let file = URL.cachesDirectory.appending(path: "inks-3.json")
     private static let wrong: RGB = { let a = RGB(hue: 0, sat: 0.45, val: 0.95), l = a.luminance; guard l < 0.42 else { return a }; let m = (0.42 - l) / (1 - l); return RGB(a.r + (1 - a.r) * m, a.g + (1 - a.g) * m, a.b + (1 - a.b) * m) }()
-    private let book: OSAllocatedUnfairLock<(all: [String: Palette], unsaved: Bool)>
+    private static let second = URL.cachesDirectory.appending(path: "found-1.json")
+    private struct Book { var all: [String: Palette], found: [String: String], unsaved = false, inks: [String: Palette] = [:], pick = Pick.strongest, style = Style.poster }
+    private let book: OSAllocatedUnfairLock<Book>
     init() {
         for old in 1...2 { try? FileManager.default.removeItem(at: URL.cachesDirectory.appending(path: "inks-\(old).json")) }
         let kept = (try? Data(contentsOf: Self.file)).flatMap { try? JSONDecoder().decode([String: Palette].self, from: $0) }
         // Covers almost without colour were printed red once: those are looked at again.
-        book = .init(initialState: ((kept ?? [:]).filter { $0.value.accentRGB != Self.wrong }, false))
+        let found = (try? Data(contentsOf: Self.second)).flatMap { try? JSONDecoder().decode([String: String].self, from: $0) }
+        let d = UserDefaults.standard
+        book = .init(initialState: Book(all: (kept ?? [:]).filter { $0.value.accentRGB != Self.wrong }, found: found ?? [:], pick: Pick(rawValue: d.integer(forKey: "colourPick")) ?? .strongest, style: Style(rawValue: d.integer(forKey: "colourStyle")) ?? .poster))
     }
+    /// In the colours that are chosen. Set: as Cadence prints it by itself.
     subscript(key: String) -> Palette? {
-        get { book.withLock { $0.all[key] } }
+        get { book.withLock { b in
+            if b.pick == .strongest, b.style == .poster { return b.all[key] }
+            if let hit = b.inks[key] { return hit }
+            let p = Self.mixed(b, key, b.pick, b.style); b.inks[key] = p; return p
+        } }
         set { book.withLock { $0.all[key] = newValue; $0.unsaved = true } }
+    }
+    private static func mixed(_ b: Book, _ key: String, _ pick: Pick, _ style: Style) -> Palette? {
+        if pick == .strongest, style == .poster { return b.all[key] }
+        guard let f = b.found[key].flatMap(read), !f.isEmpty else { return nil }
+        return Palette(f.indices.contains(pick.rawValue) ? f[pick.rawValue] : f[0], style)
+    }
+    func mixed(_ key: String, _ pick: Pick, _ style: Style) -> Palette? { Self.mixed(book.withLock { $0 }, key, pick, style) }
+    func plain(_ key: String) -> Palette? { book.withLock { $0.all[key] } }
+    var isPlain: Bool { book.withLock { $0.pick == .strongest && $0.style == .poster } }
+    func isWhole(_ key: String) -> Bool { book.withLock { $0.all[key] != nil && $0.found[key] != nil } }
+    func worn(_ name: String) -> Palette {
+        book.withLock { b in
+            if b.style == .poster { return Palette.named(name) }
+            if let hit = b.inks["name " + name] { return hit }
+            let p = Palette.worn(name, b.style); b.inks["name " + name] = p; return p
+        }
+    }
+    func print(_ p: Pick, _ s: Style) { book.withLock { b in guard b.pick != p || b.style != s else { return }; b.pick = p; b.style = s; b.inks = [:] } }
+    func keep(_ key: String, _ f: [[RGB]]) { let t = Self.text(f); book.withLock { $0.found[key] = t; $0.inks[key] = nil; $0.unsaved = true } }
+
+    /// Six digits a colour, one way after the other: a library of a thousand albums comes to 200 KB.
+    private static func text(_ f: [[RGB]]) -> String { f.map { $0.map { c in [c.r, c.g, c.b].map { let v = String(Int((min(1, max(0, $0)) * 255).rounded()), radix: 16); return v.count < 2 ? "0" + v : v }.joined() }.joined() }.joined(separator: "/") }
+    /// nil if anything else is in it: then they are looked for again.
+    private static func read(_ s: String) -> [[RGB]]? {
+        guard s.utf8.allSatisfy({ (47...57).contains($0) || (97...102).contains($0) }) else { return nil }
+        return s.split(separator: "/", omittingEmptySubsequences: false).map { w in
+            let v = Array(w.utf8).map { Double($0 > 57 ? $0 - 87 : $0 - 48) }
+            return stride(from: 0, to: v.count - 5, by: 6).map { RGB((v[$0] * 16 + v[$0 + 1]) / 255, (v[$0 + 2] * 16 + v[$0 + 3]) / 255, (v[$0 + 4] * 16 + v[$0 + 5]) / 255) }
+        }
     }
     /// Written down when there is anything new, and without the covers that are no longer there.
     func save(only keys: Set<String>) {
-        let all: [String: Palette]? = book.withLock { b in
+        let kept: ([String: Palette], [String: String])? = book.withLock { b in
             guard b.unsaved else { return nil }
             b.unsaved = false
-            b.all = b.all.filter { keys.contains($0.key) }
-            return b.all
+            b.all = b.all.filter { keys.contains($0.key) }; b.found = b.found.filter { keys.contains($0.key) }
+            return (b.all, b.found)
         }
-        if let all { try? JSONEncoder().encode(all).write(to: Self.file, options: .atomic) }
+        guard let kept else { return }
+        try? JSONEncoder().encode(kept.0).write(to: Self.file, options: .atomic)
+        try? JSONEncoder().encode(kept.1).write(to: Self.second, options: .atomic)
     }
 }
 
@@ -322,7 +386,7 @@ struct ArtView: View {
                 Image(uiImage: image).resizable().aspectRatio(contentMode: .fill)
             } else if let track, track.hasArt, missing?.key != key {
                 // On its way: a flat colour of its own. Drawing a made-up cover for these few frames cost more than all the rest of a row.
-                (ArtStore.shared.cachedPalette(track) ?? Palette.named(track.albumName)).poster[1].color
+                (ArtStore.shared.cachedPalette(track) ?? ArtStore.shared.named(track.albumName)).poster[1].color
             } else {
                 SleeveView(name: Sleeve.name(track, name), side: side)
             }

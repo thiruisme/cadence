@@ -214,6 +214,7 @@ final class StageView: UIView {
             watch.all.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.away = gone; self?.refreshNeighbours() } })
         }
         Motion.shared.changed = { [weak self] in self?.wake() }
+        Colours.shared.changed = { [weak self] in self?.reprint() }
         Lift.shared.moves = { [weak self] in self?.wake() }
         Lift.shared.seen = { [weak self] in Lift.shared.aside ? Lift.shared.y : self.map { -$0.convert(CGPoint.zero, to: nil).y } ?? 0 }
     }
@@ -358,6 +359,12 @@ final class StageView: UIView {
     private func recolour(_ t: Track, _ p: Palette) {
         for a in [act] + Array(row.values) + Array(column.values) where a.track == t { a.dress(p) }
         wake()
+    }
+
+    /// Colours are made in another way from now on.
+    private func reprint() {
+        for a in [act] + Array(row.values) + Array(column.values) { if let p = ArtStore.shared.cachedPalette(a.track) { a.dress(p) } }
+        refreshNeighbours(); wake()
     }
 
     // ----- Fingers -----
