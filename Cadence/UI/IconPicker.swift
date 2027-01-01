@@ -21,20 +21,7 @@ final class AppIcon {
     }
 }
 
-/// The panel they are chosen on.
-struct IconChoice: View {
-    let foot: CGFloat
-    var body: some View {
-        let p = AppModel.shared.chrome, top = p.poster[0]
-        VStack(spacing: 0) {
-            PosterText(text: "App icon", most: 1, lean: 0.4).fill(p.over(top).color).padding(16).frame(maxWidth: .infinity).frame(height: 104).background(top.color)
-                .accessibilityElement().accessibilityLabel("App icon").accessibilityAddTraits(.isHeader)
-            IconPicker(inks: p)
-        }
-        .padding(.bottom, foot).background(p.ink)
-    }
-}
-
+/// Where they are chosen: in the settings.
 struct IconPicker: View {
     let inks: Palette
     private let icon = AppIcon.shared

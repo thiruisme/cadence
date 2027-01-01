@@ -124,6 +124,9 @@ final class Streams {
         guard !servers.isEmpty else { return }
         begin()
     }
+    #if TRIALS
+    func trialServer() { let s = Server(Account(id: "pretendx", kind: "jellyfin", server: "Living room", user: "anna", addresses: [URL(string: "http://127.0.0.1:9")!])); s.songs = 1204; servers.append(s) }
+    #endif
     @ObservationIgnored private var begun = false
     @ObservationIgnored private var sure = true                   // the list of what is to stay could be read
     /// The rest, which costs something, only once there is a server.

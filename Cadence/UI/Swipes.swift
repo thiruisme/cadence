@@ -299,6 +299,7 @@ struct SwipeBack: UIViewRepresentable {
             let mine = nav.view.gestureRecognizers?.lazy.compactMap { $0 as? PageSwipe }.first ?? {
                 let g = PageSwipe(mayGoBack: { !AppModel.shared.path.isEmpty }, leaves: { [weak nav] p in
                     guard let v = nav?.view else { return true }
+                    if AppModel.shared.path.last?.keys.first == SettingsPage.key { return SettingsPage.bar.contains(v.convert(p, to: nil)) }
                     if AppModel.shared.path.last?.keys.first == ArrangePage.key { return p.x > v.bounds.width - ArrangePage.Rows.grip - (AppModel.shared.wide ? WideRoom.side : 0) }          // the grips
                     return p.x > v.bounds.width - (AppModel.shared.wide ? WideRoom.column : ListScrubber.reach) && p.y > v.safeAreaInsets.top + 50 && AppModel.shared.hasStrip          // the strip down the side
                 }, back: { [weak nav] toLeft in Self.back(nav, toLeft) })

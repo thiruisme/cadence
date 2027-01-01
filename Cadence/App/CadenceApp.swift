@@ -105,7 +105,7 @@ final class AppModel {
     }
 
     func settings() {
-        if path.last?.keys != [SettingsPage.key] { SettingsPage.down = 0; path.append(NodePath(keys: [SettingsPage.key])) }
+        if path.last?.keys.first != SettingsPage.key { path.append(NodePath(keys: [SettingsPage.key])) }
     }
 
     func openPlayer() {
@@ -247,7 +247,10 @@ final class AppModel {
         }
         #if DEBUG || TRIALS
         if let i = Trial.words.firstIndex(of: "-rehearse") { let parts = Trial.words.dropFirst(i + 1).first ?? "play"; Task { await Rehearsal.run(parts) } }
-        if Trial.has("-settings") { path = [NodePath(keys: [SettingsPage.key])] }
+        if let i = Trial.words.firstIndex(of: "-settings") { path = [NodePath(keys: [SettingsPage.key])] + (Trial.words.dropFirst(i + 1).first.flatMap(SettingsPage.Page.init).map { [NodePath(keys: [SettingsPage.key, $0.rawValue])] } ?? []) }
+        if let i = Trial.words.firstIndex(of: "-with"), let name = Trial.words.dropFirst(i + 1).first, let n = Library.shared.root.child(key: "albums")?.children.first(where: { $0.title.localizedCaseInsensitiveContains(name) }) {          // an album put on, unheard
+            Player.shared.level = 0; Player.shared.playNode(n, shuffle: false); trackChanged()
+        }
         if Trial.has("-arrange"), let n = Library.shared.node(keyPath: path.last?.keys ?? []) { ArrangePage.open(n) }
         if Trial.has("-panel"), let n = path.last.flatMap({ Library.shared.node(keyPath: $0.keys) }) { Panels.shared.show(.page(n)) }
         if Trial.has("-ending") { Task { await Player.shared.trialEnding() } }
@@ -255,6 +258,8 @@ final class AppModel {
         if Trial.has("-equaliser") { Panels.shared.show(.equaliser) }
         if Trial.has("-smart") { Task { try? await Task.sleep(for: .seconds(1)); log.info("REHEARSE smart \(Smart.shared.on) \(UserDefaults.standard.bool(forKey: "smartOn")) \(String(describing: Smart.shared.stock)) \(String(describing: Smart.shared.known))") } }
         if Trial.has("-server") { Task { try? await Task.sleep(for: .seconds(1)); Panels.shared.show(Trial.has("-newserver") ? .serverNew : (Trial.has("-last") ? Streams.shared.servers.last : Streams.shared.servers.first).map { .server($0.id) } ?? .serverNew) } }
+        if Trial.has("-pretend") { Streams.shared.trialServer() }          // a server that is nowhere, for the pages that only come with one
+        if Trial.has("-tone") { Sound.shared.turn(true) }
         if Trial.has("-crescendo") { Task { try? await Task.sleep(for: .seconds(3)); Player.shared.trialCrescendo() } }
         if Trial.has("-next") { Task { try? await Task.sleep(for: .seconds(5)); Player.shared.step(1) } }
         if Trial.has("-lyrics") { Task { try? await Task.sleep(for: .seconds(2)); Lyrics.shared.open = true } }

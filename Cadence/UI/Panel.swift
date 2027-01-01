@@ -17,7 +17,6 @@ final class Panels {
         case delete(String)                 // a playlist
         case sleep                          // when the music ends by itself
         case equaliser
-        case icon                           // the app's own
         case listens                        // where songs are reported to, and as whom
         case privacy                        // what stays on the phone, and what does not
         case serverNew                      // music on a server: finding one and signing in
@@ -140,7 +139,6 @@ private struct PanelView: View {
         case .page(let n): PageChoices(node: n, foot: foot)
         case .sleep: SleepChoice(foot: foot)
         case .equaliser: CrescendoPanel(above: above, foot: foot, high: high)
-        case .icon: IconChoice(foot: foot)
         case .listens: ListenBrainzChoice(foot: foot, high: high)
         case .privacy: PrivacyNote(foot: foot)
         case .serverNew: ServerEntry(foot: foot, high: high)

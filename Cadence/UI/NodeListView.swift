@@ -42,7 +42,7 @@ struct NodeListView: View {
     var body: some View {
         let _ = library.generation, _ = keys.isEmpty || keys[0] == "playlists" ? library.lists : 0
         if keys == [SearchPage.key] { SearchPage() }
-        else if keys == [SettingsPage.key] { SettingsPage() }
+        else if keys.first == SettingsPage.key { SettingsPage(keys) }
         else if keys.first == ArrangePage.key { ArrangePage(id: keys.last!) }
         else if let node = library.node(keyPath: keys) {
             let wide = AppModel.shared.wide
