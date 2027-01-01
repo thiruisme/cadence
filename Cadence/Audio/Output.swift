@@ -10,6 +10,8 @@ final class Output {
     static let shared = Output()
     private(set) var name = UIDevice.current.model
     private(set) var symbol = Output.own
+    /// What kind of thing it is, and not whose: "airpods.pro", "speaker", "cable.connector".
+    var kind: String { symbol == Self.own ? "speaker" : symbol }
     private(set) var wired = false                   // headphones on a cable, or on a converter at the end of one
     private(set) var rate = 0.0                      // samples a second, as iOS gives them to the device
     /// Whether the player names it.

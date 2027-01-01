@@ -12,8 +12,8 @@
 // opening, AVFoundation calls back on the main thread and waits there for the item's own queue,
 // which is busy starting playback, and the picture loses 30 to 80 ms of frames.
 //
-// With Crescendo on, none of that is used: a `Deck` reads the files itself and plays them through its own engine (see Deck, Crescendo).
-// Wherever the sound is touched here, the deck is asked first.
+// With Crescendo on, or with songs of a server in the queue, none of that is used: a `Deck` reads the songs itself and plays them
+// through its own engine (see Deck, Crescendo). Wherever the sound is touched here, the deck is asked first.
 //
 // Songs follow each other without a gap: a few seconds before the end of one, the next one's player is told to start
 // at the very moment the sound of this one runs out (see `arm`). When the end comes, it only has to be taken over.
@@ -41,6 +41,7 @@ final class Player {
     private(set) var change = TrackChange()
     private(set) var queueSerial = 0             // goes up when what is to come has changed
     private(set) var songRate = 0.0              // samples a second of the file, when Crescendo plays it
+    private(set) var stalled = false             // it is to sound, and there is nothing to be had of it yet
     private(set) var seekSerial = 0              // goes up when the position jumps
 
     @ObservationIgnored var isScrubbing = false { didSet { if isScrubbing != oldValue, isScrubbing || deck != nil { disarm() } } }          // a hand is pulling the song along (or it is still running on from that)
@@ -58,6 +59,8 @@ final class Player {
     @ObservationIgnored private var wish = 0
     @ObservationIgnored private var stuck = 0
     @ObservationIgnored private var flowing = false                       // a song has just run out, and the next is to be taken over as it is
+    @ObservationIgnored private var stallSince = 0.0
+    @ObservationIgnored private var stall: Task<Void, Never>?
     /// How loud, for going to sleep softly; 1 otherwise.
     @ObservationIgnored var level: Float = 1 { didSet { if level != oldValue { volume() } } }
     // What even volume and the equaliser do to the songs that are open (see Tone).
@@ -92,15 +95,15 @@ final class Player {
     @ObservationIgnored private var statusObservation: NSKeyValueObservation?
     @ObservationIgnored private var saveTimer: Timer?
     @ObservationIgnored private var artworkTask: Task<Void, Never>?
-    // The listening log: the song being heard and how long it has really sounded.
+    // The listening log: the song being heard, what there is to say of it so far, and since when it has been sounding.
     @ObservationIgnored private var heard: Track?
-    @ObservationIgnored private var listened = 0.0
+    @ObservationIgnored private var now = Play(song: "")
     @ObservationIgnored private var listenSince = 0.0
-    @ObservationIgnored private var heardStart = 0.0
-    @ObservationIgnored private var heardLogged = false
     /// A listen that goes on after the song had to be opened anew: the app was closed in the middle of it, say.
-    private struct Listen { var song: String, listened: Double, start: Double, logged: Bool }
-    @ObservationIgnored private var carried: Listen?
+    @ObservationIgnored private var carried: Play?
+    @ObservationIgnored private var how = ""                              // how the song that is being opened came to be the one
+    @ObservationIgnored private var outcome = "skipped"                   // and what is said of the one that is left
+    @ObservationIgnored private var pulledFrom: Double?                   // where the song was when a hand took hold of it
 
     private init() {
         let nc = NotificationCenter.default
@@ -117,7 +120,7 @@ final class Player {
             Task { @MainActor in Player.shared.startOver() }
         }
         nc.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
-            Task { @MainActor in Player.shared.saveState() }
+            Task { @MainActor in let p = Player.shared; p.saveState(); p.note("playing") }
         }
         setUpRemoteCommands()
         _ = Output.shared                                      // the first curve goes by the device
@@ -152,10 +155,11 @@ final class Player {
 
     // ---------- Queue ----------
 
-    func play(_ tracks: [Track], startAt index: Int?, context: Node?, shuffle wanted: Bool? = nil) {
+    func play(_ tracks: [Track], startAt index: Int?, context: Node?, shuffle wanted: Bool? = nil, whole: Bool = false) {
         guard !tracks.isEmpty else { return }
         if let wanted { shuffle = wanted }
         q.start(tracks, at: index, shuffle: shuffle)
+        how = whole || index == nil ? "started" : "picked"
         queueUnsaved = true
         setContext(context)
         isPlaying = true; interrupted = false
@@ -165,7 +169,7 @@ final class Player {
 
     /// All of an album, an artist, a folder …, in the order its page shows it in.
     func playNode(_ node: Node, shuffle: Bool) {
-        play(node.shownTracks, startAt: shuffle ? nil : 0, context: node, shuffle: shuffle)
+        play(node.shownTracks, startAt: shuffle ? nil : 0, context: node, shuffle: shuffle, whole: true)
     }
 
     /// By hand, to the top of what is to come or to the bottom. With nothing there yet it plays.
@@ -184,6 +188,7 @@ final class Player {
 
     func playQueued(_ i: Int) {
         guard q.jump(to: i) else { return }
+        how = "picked"
         isPlaying = true; interrupted = false
         load(at: 0)
         announce(dir: 0, axis: 0)
@@ -203,7 +208,11 @@ final class Player {
 
     /// The library has been read again: names and covers may be others now, and songs may be gone.
     func libraryChanged() {
-        guard hasQueue, q.refresh(Library.shared.song) else { return }
+        guard hasQueue else { return }
+        let changed = q.refresh(Library.shared.song)
+        // Its server has been signed out of: on to what is left, or there is nothing.
+        if let c = current, let (account, _) = c.served, Library.shared.song(c.id) == nil, Streams.shared.server(account) == nil { if !step(1) { empty() }; return }
+        guard changed else { return }
         if let t = q.current, let c = current, !t.looks(like: c) {
             current = nil                                     // the same song counts as no change, and nobody would look again
             current = t
@@ -213,10 +222,25 @@ final class Player {
         queueChanged()
     }
 
-    func peekTrack(_ d: Int) -> Track? { q.peek(d, round: repeatMode == 1) }
+    /// Nothing is playing, and nothing is to come.
+    private func empty() {
+        AppModel.shared.closePlayer()
+        isPlaying = false; interrupted = false
+        listenBegin(nil); carried = nil
+        q = PlayQueue(); setContext(nil)
+        load(at: 0)                                           // with nothing in the queue: all that is open is closed
+        change(false)
+        current = nil; change = TrackChange(serial: change.serial + 1)
+        queueSerial += 1; queueUnsaved = true
+        UserDefaults.standard.removeObject(forKey: "player")
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+    }
+
+    func peekTrack(_ d: Int) -> Track? { q.peek(d, round: repeatMode == 1, can: \.isWithin) }
 
     @discardableResult func step(_ d: Int) -> Bool {
-        guard q.step(d, round: repeatMode == 1) else { return false }
+        guard q.step(d, round: repeatMode == 1, can: \.isWithin) else { return false }
+        how = q.isHand ? "queue" : flowing ? "next" : d > 0 ? "skipped" : "back"
         load(at: 0)
         announce(dir: d, axis: 0)
         return true
@@ -243,6 +267,7 @@ final class Player {
     @discardableResult func stepGroup(_ d: Int) -> Bool {
         guard let n = groupNeighbour(d) else { return false }
         q.start(tracks(ofGroup: n), at: 0, shuffle: shuffle)
+        how = "started"
         queueUnsaved = true
         setContext(n)
         load(at: 0)
@@ -282,7 +307,8 @@ final class Player {
             line()
             var urls: [URL] = []
             for u in (unseen ? [peekTrack(1)] : [peekGroup(-1), peekGroup(1), peekTrack(-1), peekTrack(2), peekTrack(1)]).compactMap({ $0?.url }) where u != playingURL && !urls.contains(u) { urls.append(u) }
-            deck.near(urls)
+            deck.near(urls.filter { !StreamDesk.isOurs($0) })
+            plan()
             return
         }
         let serial = queueSerial
@@ -290,7 +316,7 @@ final class Player {
         Task {
             let wanted = unseen ? [peekTrack(1)] : [peekTrack(dir), peekTrack(dir * 2), peekTrack(-dir), peekGroup(dir), peekGroup(-dir)]
             var urls: [URL] = []
-            for u in wanted.compactMap({ $0?.url }) where u != playingURL && !urls.contains(u) { urls.append(u) }
+            for u in wanted.compactMap({ $0.flatMap { $0.isServed ? nil : $0.url } }) where u != playingURL && !urls.contains(u) { urls.append(u) }
             warm = warm.filter { urls.contains($0.key) }
             for u in urls where warm[u] == nil && armed?.url != u {
                 let made = await Task.detached(priority: .userInitiated) { Handed(Self.makePlayer(u)) }.value
@@ -298,6 +324,15 @@ final class Player {
                 if u != playingURL, armed?.url != u { warm[u] = made.player }
             }
         }
+    }
+
+    /// What is fetched from the servers: this song, the ones after it in their order, and then the first moments of those a swipe can lead to.
+    private func plan() {
+        var all = [current ?? q.current] + (repeatMode == 2 ? [] : (1...3).map(peekTrack))
+        if !unseen { all += [peekTrack(-1), peekGroup(1), peekGroup(-1)] }
+        var urls: [URL] = []
+        for t in all { if let t, t.isServed, let u = t.url, !urls.contains(u) { urls.append(u) } }
+        StreamDesk.shared.plan(urls)
     }
 
     // ---------- Even volume ----------
@@ -474,7 +509,10 @@ final class Player {
         loadSerial += 1
         awaitingPlayer = false
         chaseTarget = nil; chasing = false; isScrubbing = false; held = false             // the hand was pulling at the song before
+        stalled = false; stall?.cancel(); stallSince = 0
+        fit()
         guard let track = q.current, let url = track.url else { av.replaceCurrentItem(with: nil); deck?.hold(); cue = nil; playingURL = nil; return }
+        Streams.shared.look()
         if let deck { load(track, url, at: start, on: deck); return }
         pendingTime = start
         clock.set(start)
@@ -506,6 +544,25 @@ final class Player {
         }
     }
 
+    /// Which of the two plays. The deck costs a little more, so it is there only for what Apple's player cannot do.
+    private func fit() {
+        let need = Sound.shared.on || q.songs.contains(where: \.isServed)
+        if need, deck == nil { change(true) }
+        else if !need, deck != nil, !(flowing && isPlaying && following?.url == q.current?.url) { change(false) }
+    }
+    /// All that is open is closed, and the other one made ready.
+    private func change(_ toDeck: Bool) {
+        if let d = deck { d.close(); deck = nil; cue = nil; following = nil; StreamDesk.shared.plan([]) }
+        for (_, p) in warm { p.replaceCurrentItem(with: nil) }
+        warm = [:]; armed?.stop(); armed = nil
+        if let c = clockToken { c.player.removeTimeObserver(c.token); clockToken = nil }
+        av.pause(); av = Self.makePlayer(nil); playingURL = nil
+        if toDeck { deck = makeDeck() } else {
+            songRate = 0
+            Self.sessionQueue.async { try? AVAudioSession.sharedInstance().setPreferredSampleRate(0) }          // as iOS likes it
+        }
+    }
+
     // ---------- On the deck ----------
 
     private func makeDeck() -> Deck {
@@ -527,7 +584,7 @@ final class Player {
             pendingTime = nil
         } else {
             cues += 1; wish += 1
-            let c = Cue(serial: cues, url: url, gain: pow(10, Double(evened) / 20))
+            let c = Cue(serial: cues, url: url, gain: pow(10, Double(evened) / 20), length: track.duration)
             cue = c; itemDuration = nil
             pendingTime = start
             deck.play(c, from: start, wish: wish, running: isPlaying && sessionActive)
@@ -546,7 +603,7 @@ final class Player {
         let t = isScrubbing || repeatMode == 2 || SleepTimer.shared.afterSong ? nil : peekTrack(1)
         guard t?.url != following?.url else { return }
         followingLength = nil
-        following = t.flatMap { t in t.url.map { cues += 1; return Cue(serial: cues, url: $0, gain: gain(of: t)) } }
+        following = t.flatMap { t in t.url.map { cues += 1; return Cue(serial: cues, url: $0, gain: gain(of: t), length: t.duration) } }
         deck.follow(following)
     }
 
@@ -571,7 +628,10 @@ final class Player {
             if s != following?.serial { following = nil }            // what came next was changed in the very moment it began
             finished()
         case .ended(let s): if s == cue?.serial { finished() }
-        case .failed(let s): if s == cue?.serial { failed() }
+        case .failed(let s):
+            if s == cue?.serial { failed() } else if s == following?.serial { following = nil; followingLength = nil }          // it is tried again when its turn comes
+        case .lost(let s, let at): if s == cue?.serial { elsewhere(at) }
+        case .dry(let s, let on): if s == cue?.serial || s == following?.serial { dry(on) }
         case .moved:
             // Another device. If it was the headphones that went, word of that comes within a moment, and the song is paused.
             Task {
@@ -588,15 +648,10 @@ final class Player {
 
     /// Crescendo has been switched on or off: the same song, the same moment, the other way.
     func switched() {
+        let need = Sound.shared.on || q.songs.contains(where: \.isServed)
+        if need, let deck { Sound.shared.shape(deck); return }          // it is there for the servers' songs anyway: only its sound changes
         let at = time, was = listen
-        if let d = deck { d.close(); deck = nil; cue = nil; following = nil } 
-        for (_, p) in warm { p.replaceCurrentItem(with: nil) }
-        warm = [:]; disarm()
-        if let c = clockToken { c.player.removeTimeObserver(c.token); clockToken = nil }
-        av.pause(); av = Self.makePlayer(nil); playingURL = nil
-        if Sound.shared.on { deck = makeDeck() } else {
-            Self.sessionQueue.async { try? AVAudioSession.sharedInstance().setPreferredSampleRate(0) }          // as iOS likes it
-        }
+        change(need)
         guard hasQueue else { return }
         load(at: at)
         carried = was
@@ -605,6 +660,57 @@ final class Player {
     }
     /// The curves, or the room above them, are others now.
     func reshape() { if let deck { Sound.shared.shape(deck) } }
+
+    // ---------- Songs that are still coming ----------
+
+    /// The song has run dry, or there is something of it again.
+    private func dry(_ on: Bool) {
+        guard on != stalled else { return }
+        listenMark()
+        stalled = on
+        stall?.cancel(); stall = nil
+        if on { stallSince = CACurrentMediaTime() } else if stallSince > 0 { if heard != nil { now.waited += CACurrentMediaTime() - stallSince }; stallSince = 0 }
+        listenMark()
+        updateNowPlaying(full: false)
+        guard on else { return }
+        // For a while it is waited for. Then it is had from another place, or the next one that can be played takes its turn.
+        let serial = loadSerial
+        stall = Task {
+            try? await Task.sleep(for: .seconds(20))
+            guard !Task.isCancelled, loadSerial == serial, stalled, isPlaying else { return }
+            elsewhere(time)
+        }
+    }
+    /// This copy of the song gives no more.
+    private func elsewhere(_ at: Double) {
+        guard let t = current, let url = t.url, let c = cue, let deck else { return }
+        // At its end is good enough: a file can be a little shorter than it says.
+        if duration > 0, at > duration - 3 { finished(); return }
+        if t.isWithin, failures < 2 {                          // asked anew, the desk takes the one that can be reached
+            failures += 1
+            wish += 1; pendingTime = at
+            deck.play(Cue(serial: c.serial, url: url, gain: c.gain, length: c.length), from: at, wish: wish, running: isPlaying && sessionActive)
+            following = nil; line(); plan()
+            stalled = false; dry(true)
+            return
+        }
+        guard isPlaying else { return }
+        if step(1) { return }
+        // Nothing can be reached: it stands where it is, and goes on from there when it is asked to.
+        isPlaying = false; interrupted = false
+        hold(); listenMark()
+        updateNowPlaying(full: false)
+        armSaveTimer(); saveState()
+    }
+    /// A server has come back, or a song is here now: what has been given up is asked for again.
+    func arrived() {
+        guard deck != nil, hasQueue else { return }
+        if stalled {
+            failures = 0
+            if let u = current?.url, StreamDesk.shared.isElsewhere(u) { elsewhere(time); return }
+        }
+        line(); plan()
+    }
 
     // ---------- On AVPlayer ----------
 
@@ -685,13 +791,21 @@ final class Player {
         guard t == current else { return }
         failures = 0
         listenBegin(t)
-        if let c = carried, c.song == t.id { listened = c.listened; heardStart = c.start; heardLogged = c.logged }
+        if let c = carried, c.song == t.id { now = c }
         carried = nil
         listenMark()
         updateNowPlaying(full: false)
     }
 
     private func failed() {
+        // The server's file is of a kind nothing here reads: it is asked for again as an MP3, and goes on from the same place.
+        if let u = current?.url, let c = cue, let deck, StreamDesk.shared.unreadable(u) {
+            let at = pendingTime ?? time
+            wish += 1; pendingTime = at
+            deck.play(Cue(serial: c.serial, url: u, gain: c.gain, length: c.length), from: at, wish: wish, running: isPlaying && sessionActive)
+            following = nil; line(); plan(); Streams.shared.keepUp()
+            return
+        }
         log.error("cannot play \(self.current?.title ?? "?")")
         failures += 1
         if isPlaying && failures < 5 && step(1) { return }
@@ -706,12 +820,13 @@ final class Player {
     private func finished() {
         if isScrubbing { held = true; return }                // what becomes of it is decided when the hand lets go
         if SleepTimer.shared.songEnded() {                    // that was the last one for tonight: the next stands ready
-            isPlaying = false
+            isPlaying = false; outcome = "finished"
             if repeatMode != 2, step(1) { armSaveTimer(); saveState(); return }
             stop()
             return
         }
         if repeatMode == 2 {                                  // the same song again: a new listen
+            outcome = "finished"; how = "next"
             listenBegin(heard)
             again(playing: isPlaying)
             seekSerial += 1
@@ -720,6 +835,7 @@ final class Player {
             return
         }
         flowing = true; defer { flowing = false }
+        outcome = "finished"
         if !step(1) { stop() }
     }
     /// The same song from its beginning.
@@ -756,6 +872,7 @@ final class Player {
         }
         if pendingTime == nil { clock.set(time) }             // pin the position where it is: the reports stop while paused
         isPlaying.toggle()
+        if !isPlaying, heard != nil { now.pauses += 1 }
         if !awaitingPlayer { if isPlaying { sound() } else { hold() } }
         listenMark()
         updateNowPlaying(full: false)
@@ -775,6 +892,7 @@ final class Player {
 
     func seek(to seconds: Double) {
         let s = max(0, min(seconds, max(0, duration - 0.25)))
+        jumped(from: pulledFrom ?? time, to: s); pulledFrom = nil
         disarm()
         pendingTime = s
         seekSerial += 1
@@ -795,6 +913,7 @@ final class Player {
     /// it can, one seek at a time. Finish with `seek(to:)`, which lands exactly.
     func scrub(to seconds: Double) {
         let s = max(0, min(seconds, max(0, duration - 0.25)))
+        if pulledFrom == nil { pulledFrom = time }
         disarm()
         pendingTime = s
         seekSerial += 1
@@ -872,31 +991,57 @@ final class Player {
     // One listen is logged once. It lasts until another song starts, or the same one is started or repeated.
 
     private func listenCheck() {
-        guard let heard, !heardLogged else { return }
+        guard let heard, !now.counted || !now.sent else { return }
         let length = itemDuration ?? heard.duration           // the file knows better than its tags
-        guard length >= 30, listened >= length * 0.4 else { return }
-        heardLogged = true
-        Scrobbler.shared.record(heard, startedAt: heardStart)
+        guard length > 0, now.seconds >= length * 0.4 else { return }
+        if !now.sent, length >= 30 { now.sent = true; Scrobbler.shared.record(heard, startedAt: now.started) }
+        guard !now.counted else { return }
+        now.counted = true
+        if !Trial.on { History.shared.heard(heard); Served.shared.played(heard, now.started) }
+        note("playing")
+    }
+    /// What is known of this listen goes into the book. A song that sounded for less than a second was only passed by.
+    private func note(_ outcome: String) {
+        guard let heard, now.seconds >= 1, !Trial.on else { return }
+        Book.shared.write(now, of: heard, outcome)
+    }
+    private func jumped(from a: Double, to b: Double) {
+        guard heard != nil, abs(b - a) > 1 else { return }
+        listenMark()
+        now.seeks += 1; now.to = b
+        if b < a { now.again += a - b } else { now.passed += b - a }
     }
 
     private func listenMark() {
-        let now = CACurrentMediaTime()
-        if listenSince > 0 { listened += now - listenSince }
-        let sounding = heard != nil && isPlaying
-        listenSince = sounding ? now : 0
-        if sounding && heardStart == 0 { heardStart = Date().timeIntervalSince1970 }
+        let t = CACurrentMediaTime()
+        if listenSince > 0 { let d = t - listenSince; now.seconds += d; now.to += d; now.ended = Date.now.timeIntervalSince1970 }
+        let sounding = heard != nil && isPlaying && !stalled
+        listenSince = sounding ? t : 0
+        if sounding, now.started == 0, let heard {
+            now.started = Date.now.timeIntervalSince1970; now.from = time; now.to = now.from
+            if !Trial.on { Served.shared.began(heard) }
+        }
         listenCheck()
     }
 
-    private var listen: Listen? {
+    private var listen: Play? {
         listenMark()
-        return carried ?? heard.map { Listen(song: $0.id, listened: listened, start: heardStart, logged: heardLogged) }
+        return carried ?? (heard == nil ? nil : now)
     }
 
     private func listenBegin(_ t: Track?) {
+        let sounding = listenSince > 0
         listenMark()
+        // Left while it stood still, or not touched since the app was opened, it was not passed over: it was left.
+        note(outcome == "finished" ? outcome : sounding ? "skipped" : "stopped")
+        outcome = "skipped"; pulledFrom = nil
         heard = t
-        listened = 0; listenSince = 0; heardStart = 0; heardLogged = false
+        now = Play(song: t?.id ?? ""); listenSince = 0
+        guard let t else { return }
+        let c = context
+        now.how = how; how = ""
+        now.source = q.isHand ? "queue" : c.map { "\($0.kind)" } ?? "search"; now.name = q.isHand ? "" : c?.title ?? ""
+        now.shuffled = shuffle; now.repeating = repeatMode == 2; now.output = Output.shared.kind; now.origin = t.origin
     }
 
     // ---------- Lock screen, Control Center, headphones ----------
@@ -944,7 +1089,7 @@ final class Player {
         info[MPMediaItemPropertyAlbumTitle] = t.album
         info[MPMediaItemPropertyPlaybackDuration] = duration
         info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = time
-        info[MPNowPlayingInfoPropertyPlaybackRate] = isPlaying ? 1.0 : 0.0
+        info[MPNowPlayingInfoPropertyPlaybackRate] = isPlaying && !stalled ? 1.0 : 0.0
         info[MPNowPlayingInfoPropertyDefaultPlaybackRate] = 1.0
         info[MPNowPlayingInfoPropertyPlaybackQueueIndex] = q.pos
         info[MPNowPlayingInfoPropertyPlaybackQueueCount] = q.order.count
@@ -998,7 +1143,7 @@ final class Player {
     func saveState() {
         guard let t = current, !Trial.on else { return }
         var state: [String: Any] = ["track": t.id, "time": time, "shuffle": shuffle, "repeat": repeatMode, "context": contextPath ?? [], "hasContext": contextPath != nil, "pos": q.pos]
-        if let l = listen, l.song == t.id { state["listened"] = l.listened; state["listenStart"] = l.start; state["listenLogged"] = l.logged }
+        if let l = listen, l.song == t.id { state["listen"] = try? PropertyListEncoder.binary.encode(l) }
         UserDefaults.standard.set(state, forKey: "player")
         guard queueUnsaved else { return }
         queueUnsaved = false
@@ -1029,8 +1174,9 @@ final class Player {
         repeatMode = state["repeat"] as? Int ?? 0
         setContext(ctx)
         isPlaying = false
+        how = "resumed"
         load(at: state["time"] as? Double ?? 0)
-        carried = Listen(song: id, listened: state["listened"] as? Double ?? 0, start: state["listenStart"] as? Double ?? 0, logged: state["listenLogged"] as? Bool ?? false)
+        carried = (state["listen"] as? Data).flatMap { try? PropertyListDecoder().decode(Play.self, from: $0) }
         announce(dir: 0, axis: 0)
         return true
     }
@@ -1058,12 +1204,15 @@ private struct Handed: @unchecked Sendable {
 
 #if TRIALS
 extension Player {
+    func trialEar(_ f: @escaping @Sendable (UnsafePointer<Float>, Int) -> Void) { deck?.listen(f) }
+    var trialOnDeck: Bool { deck != nil }
+    var trialLanded: Bool { deck != nil && pendingTime == nil && !stalled }
     /// `-crescendo` (with `-page`, which is silent): on, a headphone for either curve, and then all that is done with a song, written down as it goes.
     func trialCrescendo() {
         Task {
             @MainActor func say(_ w: String) {
                 func n(_ x: Double) -> String { String(format: "%.2f", x) }
-                let l = "\(w): \(current?.title ?? "-") at \(n(time)) of \(n(duration)) heard \(isHeard) deck \(deck != nil) rate \(songRate) out \(Output.shared.rate) level \(level) listened \(n(listened))"
+                let l = "\(w): \(current?.title ?? "-") at \(n(time)) of \(n(duration)) heard \(isHeard) deck \(deck != nil) rate \(songRate) out \(Output.shared.rate) level \(level) listened \(n(now.seconds))"
                 log.info("crescendo \(l, privacy: .public)")
             }
             func rest(_ s: Double) async { try? await Task.sleep(for: .seconds(s)) }

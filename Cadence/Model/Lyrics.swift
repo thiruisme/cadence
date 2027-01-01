@@ -88,6 +88,7 @@ final class Lyrics {
 /// Where the words are found. Those that say when they are sung come first.
 enum Words {
     static func of(_ t: Track) async -> Lyric? {
+        if let (a, s) = t.served { return await StreamWords.of(a, s).flatMap(Lyric.init) }
         guard let url = t.url else { return nil }
         var all: [Lyric] = []
         if t.isFile {

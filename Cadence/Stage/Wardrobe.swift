@@ -78,7 +78,9 @@ final class Wardrobe {
         }
         guard playing || t.duration < 1200 else { return }
         make("map " + t.id, unless: maps[t.id] != nil, .utility) {
-            await SongMapStore.shared.map(for: t).map { ($0, Score($0, seed: nameHash(t.id))) }
+            if let m = await SongMapStore.shared.map(for: t) { return (m, Score(m, seed: nameHash(t.id))) }
+            guard playing, t.isServed, await FarState.shared.whole(t) else { return nil }          // it has just come from its server, or is still on the way
+            return await SongMapStore.shared.map(for: t).map { ($0, Score($0, seed: nameHash(t.id))) }
         } keep: { self.maps[t.id] = $0.0; self.scores[t.id] = $0.1 }
     }
 

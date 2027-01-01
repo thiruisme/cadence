@@ -13,7 +13,7 @@ enum ViewMode: Int, CaseIterable, Sendable {
 
 struct ViewSetting: Equatable, Sendable {
     var mode = ViewMode.list
-    var sort = 0                 // 0 the list's own order, 1 title, 2 artist, 3 album, 4 year, 5 track number, 6 length, 7 when it was added, newest first
+    var sort = 0                 // 0 the list's own order, 1 title, 2 artist, 3 album, 4 year, 5 track number, 6 length, 7 when it was added, newest first, 8 how often it was played, most first
     var reverse = false
 }
 
@@ -25,7 +25,7 @@ final class ViewSettings {
     /// An artist's page is the page of all albums with only theirs on it: same size, same order. What differs is that its own
     /// order (0) is by year where that of all albums is by title, so by title is 1 there.
     func get(_ viewKey: String) -> ViewSetting {
-        if viewKey == "artist" { var s = get("albums"); if s.sort != 4, s.sort != 7 { s.sort = 1 }; return s }
+        if viewKey == "artist" { var s = get("albums"); if s.sort != 4, s.sort != 7, s.sort != 8 { s.sort = 1 }; return s }
         let v = stored[viewKey]
         var s = ViewSetting()
         s.mode = viewKey == "album" ? .compact : (viewKey == "albums" ? .grid2 : .list)
@@ -50,13 +50,13 @@ final class ViewSettings {
     static func sortChoices(_ node: Node) -> [(id: Int, label: String)] {
         switch node.viewKey {
         case "folders": node.holdsSongs ? [(0, "File"), (1, "Title"), (5, "Number")] : [(0, "Name")]
-        case "artists": [(0, "Name")]
-        case "artist": [(4, "Year"), (1, "Title"), (7, "Added")]
+        case "artists": [(0, "Name"), (8, "Plays")]
+        case "artist": [(4, "Year"), (1, "Title"), (7, "Added"), (8, "Plays")]
         case "album": [(0, "Number"), (1, "Title"), (6, "Length")]
-        case "albums": [(4, "Year"), (7, "Added"), (0, "Title"), (2, "Artist")]
-        case "songs": [(0, "Title"), (2, "Artist"), (3, "Album"), (6, "Length"), (7, "Added")]
+        case "albums": [(4, "Year"), (7, "Added"), (0, "Title"), (2, "Artist"), (8, "Plays")]
+        case "songs": [(0, "Title"), (2, "Artist"), (3, "Album"), (6, "Length"), (7, "Added"), (8, "Plays")]
         case "playlists": [(0, "Name")]
-        case "playlist": [(0, "My order"), (1, "Title"), (2, "Artist"), (3, "Album"), (6, "Length")]
+        case "playlist": [(0, "My order"), (1, "Title"), (2, "Artist"), (3, "Album"), (6, "Length"), (8, "Plays")]
         default: []
         }
     }
@@ -108,7 +108,7 @@ struct ListContent: Sendable {
         return nil
     }
 
-    static func build(node: Node, setting: ViewSetting) -> ListContent {
+    @MainActor static func build(node: Node, setting: ViewSetting) -> ListContent {
         var c = ListContent()
         let sort = setting.sort, reverse = setting.reverse
         c.items = sorted(node.children, by: sort, reverse: reverse)
@@ -120,7 +120,7 @@ struct ListContent: Sendable {
         let periods = Periods()
         func code(_ x: Node, _ kind: Int) -> String { kind == 7 ? periods.name(x.added) : Self.code(x, kind) }
         if (1...4).contains(sort) { kind = sort }
-        else if sort >= 6 { kind = sort }
+        else if sort == 6 || sort == 7 { kind = sort }
         else if sort == 0 { kind = ["artists", "albums", "songs", "playlists"].contains(vk) ? 1 : (vk == "artist" ? 4 : (vk == "folders" ? 5 : 0)) }
         if kind == 4 || kind == 7 {                              // whatever has no year or day goes last, in either direction
             func dated(_ n: Node) -> Bool { kind == 4 ? n.year > 0 : n.added > 0 }
@@ -202,7 +202,7 @@ struct ListContent: Sendable {
         }
     }
 
-    private static func sorted(_ src: [Node], by: Int, reverse: Bool) -> [Node] {
+    @MainActor private static func sorted(_ src: [Node], by: Int, reverse: Bool) -> [Node] {
         if by == 0 && !reverse { return src }
         func ordered(_ x: [Node]) -> [Node] {
             if by == 0 { return x }
@@ -220,13 +220,14 @@ struct ListContent: Sendable {
                 var last: [String: Double] = [:]
                 for i in x.indices { last["\(day[i])" + album[i], default: 0] = max(last["\(day[i])" + album[i], default: 0], x[i].added) }
                 (first, second, third) = (x.indices.map { i in let t = Int(last["\(day[i])" + album[i]]!); return reverse ? t : -t }, places(album), x.map(number))
+            case 8: (first, second, third) = (x.map { (reverse ? 1 : -1) * History.shared.plays($0) }, none, none)          // and by name among those heard as often
             case 6: (first, second, third) = (x.map { Int(($0.track?.duration ?? 0) * 1000) }, none, none)
             default: (first, second, third) = (none, none, none)
             }
             return x.indices.sorted { (first[$0], second[$0], third[$0], title[$0], $0) < (first[$1], second[$1], third[$1], title[$1], $1) }.map { x[$0] }
         }
         var groups = ordered(src.filter { $0.kind != .track }), tracks = ordered(src.filter { $0.kind == .track })      // folders stay above songs whatever the order
-        if reverse && by != 4 && by != 7 { groups.reverse(); tracks.reverse() }
+        if reverse && by != 4 && by != 7 && by != 8 { groups.reverse(); tracks.reverse() }
         return groups + tracks
     }
 

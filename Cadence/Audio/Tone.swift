@@ -169,7 +169,10 @@ final class EvenVolume {
     private func name(_ t: Track) -> String { "\(t.id)|\(t.size)|\(Int(t.mtime))" }
     func of(_ t: Track) -> Loudness? {
         if !read { read = true; known = (try? Data(contentsOf: Self.file)).flatMap { try? PropertyListDecoder().decode([String: Loudness].self, from: $0) } ?? [:] }
-        return known[name(t)]
+        if let l = known[name(t)] { return l }
+        // A server may have measured it: how far it is from -18.
+        if let (a, s) = t.served, let r = StreamDesk.shared.song(a, s), let g = r.gain { return Loudness(level: -18 - g, peak: r.peak ?? 1) }
+        return nil
     }
 
     /// By how much `t` is to be changed, in decibels; nil: not known yet. An album played from front to back keeps the difference between its songs.
@@ -191,7 +194,7 @@ final class EvenVolume {
         guard !missing.isEmpty else { return }
         work = Task {
             for (i, t) in missing.enumerated() {
-                guard !Task.isCancelled, let url = t.url else { continue }
+                guard !Task.isCancelled, let url = t.file else { continue }          // one that is still coming is measured when it has come
                 let l = await Task.detached(priority: i == 0 ? .userInitiated : .utility) { await Loudness.measure(url) }.value
                 if let l { known[name(t)] = l } else { tried.insert(name(t)) }
                 done(t)

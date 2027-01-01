@@ -131,7 +131,7 @@ private struct FoundRow: View {
                     if on { PlayingMark(ink: type) }
                     Text(formatTime(t.duration)).font(.tall(23)).monospacedDigit().fixedSize()
                 }
-                .padding(.trailing, 16).frame(height: Self.high).foregroundStyle(type).background(ground)
+                .padding(.trailing, 16).frame(height: Self.high).foregroundStyle(type).opacity(FarState.shared.ink(t)).background(ground)
                 .overlay(alignment: .bottom) { Rectangle().fill(type.opacity(0.22)).frame(height: 1).padding(.leading, Self.high) }
             } else {
                 Inked(track: node.cover, name: node.title) { p in

@@ -12,6 +12,7 @@ settings:
     SWIFT_VERSION: "6.0"
     CODE_SIGN_STYLE: Automatic
     CADENCE_ID: com.pocket.cadence.phone          # the bundle identifier; the widget's and the group both belong to follow it
+    CADENCE_NAME: Cadence                         # the name under the icon: another one, with another identifier, installs beside it
     MARKETING_VERSION: "1.2"
     CURRENT_PROJECT_VERSION: "4"
 targets:
@@ -28,7 +29,7 @@ targets:
     info:
       path: Cadence/Info.plist
       properties:
-        CFBundleDisplayName: Cadence
+        CFBundleDisplayName: $(CADENCE_NAME)
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CadenceGroup: group.$(CADENCE_ID)
@@ -50,6 +51,10 @@ targets:
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
         ITSAppUsesNonExemptEncryption: false
+        # A music server at home rarely has a certificate, and its address is not known beforehand.
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+        NSLocalNetworkUsageDescription: "Cadence looks for your music server on this network and plays from it."
         NSAppleMusicUsageDescription: "Cadence plays the songs in your Music library. If you sign in to ListenBrainz, the names of the songs you hear are sent there."
     settings:
       base:
@@ -71,7 +76,7 @@ targets:
     info:
       path: Widget/Info.plist
       properties:
-        CFBundleDisplayName: Cadence
+        CFBundleDisplayName: $(CADENCE_NAME)
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CadenceGroup: group.$(CADENCE_ID)

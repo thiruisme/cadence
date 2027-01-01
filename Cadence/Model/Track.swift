@@ -11,10 +11,11 @@ enum ArtSource: Codable, Hashable, Sendable {
     case embedded            // a picture inside the audio file
     case file(String)        // a picture next to it (path below the music folder)
     case media(UInt64)       // the artwork of an item in the iPhone's Music library
+    case served(String, String)          // a server's, by the account and its own name for it
 }
 
 struct Track: Codable, Sendable, Identifiable {
-    var id: String               // "f/<path below the music folder>" or "m/<Music library id>"
+    var id: String               // "f/<path below the music folder>", "m/<Music library id>" or "r/<account>/<song>"
     var relPath: String          // file tracks only
     var mediaID: UInt64 = 0      // Music library tracks only
     var mediaURL: URL?
@@ -27,9 +28,10 @@ struct Track: Codable, Sendable, Identifiable {
     var size: Int64 = 0
     var added: Double?           // when it came into the library, in seconds since 1970
     var filedUnder: String?      // the album artist the scan gave it, where its tags name none
+    var server: String?          // a server's song: which account (see Served)
 
-    var isFile: Bool { mediaID == 0 }
-    var url: URL? { isFile ? Library.musicRoot.appending(path: relPath) : mediaURL }
+    var isFile: Bool { mediaID == 0 && server == nil }
+    var url: URL? { isFile ? Library.musicRoot.appending(path: relPath) : served.map { StreamDesk.url($0.account, $0.song) } ?? mediaURL }
     /// Whose album it is on: what goes by artist goes by this.
     var groupArtist: String { albumArtist.isEmpty ? filedUnder ?? artistName : albumArtist }
     var artistName: String { artist.isEmpty ? "Unknown Artist" : artist }

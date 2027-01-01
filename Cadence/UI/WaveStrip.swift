@@ -42,6 +42,7 @@ struct WaveStrip: UIViewRepresentable {
         v.bar = bar
         v.isUserInteractionEnabled = handles
         v.isAccessibilityElement = handles
+        v.wait(player.stalled)
         v.sync(player.current, playing: player.isPlaying, seeks: player.seekSerial, live: live)
     }
 }
@@ -114,6 +115,19 @@ final class WaveView: UIView {
         CATransaction.commit()
     }
 
+    private var waits = false
+    /// Its server is slow: the needle goes out and on again until there is something to hear.
+    func wait(_ on: Bool) {
+        guard on != waits else { return }
+        waits = on
+        guard on else { needle.removeAnimation(forKey: "wait"); return }
+        let a = CAKeyframeAnimation(keyPath: "opacity")
+        a.values = [1, 0.2]; a.keyTimes = [0, 0.5, 1]; a.calculationMode = .discrete
+        a.duration = 0.9; a.repeatCount = .infinity; a.beginTime = CACurrentMediaTime() + 0.35          // a short wait is no news
+        a.preferredFrameRateRange = CAFrameRateRange(minimum: 8, maximum: 15, preferred: 10)
+        needle.add(a, forKey: "wait")
+    }
+
     func sync(_ t: Track?, playing: Bool, seeks: Int, live: Bool) {
         let same = t == track
         if !same {
@@ -127,7 +141,8 @@ final class WaveView: UIView {
                 loading = Task {
                     // Known ones are there at once. While a new one is worked out it is a flat line, and not the last song's outline.
                     let flat = Task { try? await Task.sleep(for: .milliseconds(250)); if !Task.isCancelled, self.track == t { self.peaks = nil; self.redraw(animated: true) } }
-                    let p = await WaveformStore.shared.peaks(for: t)
+                    var p = await WaveformStore.shared.peaks(for: t)
+                    if p == nil, t.isServed, t.file == nil { _ = await FarState.shared.whole(t); if !Task.isCancelled { p = await WaveformStore.shared.peaks(for: t) } }          // flat until all of it is here
                     flat.cancel()
                     guard !Task.isCancelled else { return }
                     peaks = p

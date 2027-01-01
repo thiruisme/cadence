@@ -72,6 +72,7 @@ actor SongMapStore {
         guard t.duration < Self.longest, !failed.contains(name) else { return nil }
         if let task = running[name], !task.isCancelled { return await task.value }
         let file = dir.appending(path: name)
+        if t.isServed, t.file == nil, !FileManager.default.fileExists(atPath: file.path(percentEncoded: false)) { return nil }          // not all here yet: asked again when it is
         let task = Task.detached(priority: .utility) { () -> SongMap? in
             if let d = try? Data(contentsOf: file), let m = SongMap([UInt8](d)) {
                 try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: file.path(percentEncoded: false))         // what is used stays
@@ -117,7 +118,7 @@ actor SongMapStore {
 
     /// `whole`: the song could be read to its end.
     private static func measure(_ t: Track) async -> (bytes: [UInt8], whole: Bool)? {
-        guard let url = t.url else { return nil }
+        guard let url = t.file else { return nil }
         let asset = AVURLAsset.song(url)
         guard let track = try? await asset.loadTracks(withMediaType: .audio).first, let reader = try? AVAssetReader(asset: asset) else { return nil }
         let output = AVAssetReaderTrackOutput(track: track, outputSettings: [

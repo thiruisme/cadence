@@ -58,6 +58,10 @@ Tamil and Japanese titles can be typed in Latin letters: `mazhai` finds மழ�
 ![Home page, albums and queue](docs/pages.webp)
 
 - Gapless playback
+- Songs from a [Jellyfin](https://jellyfin.org) or [Navidrome](https://www.navidrome.org) server, beside the ones on the device. Several servers at once: a song that is on more than one is shown once
+- Downloads for offline use, by song, album or playlist
+- Smart downloads: fills the space you allow with songs, albums and artists you are likely to play, worked out on the device from your play counts. Off until you switch it on
+- Play counts, and sorting by them
 - Playlists, favourites and a queue. Songs in a playlist can be moved by dragging
 - Sort by year, title, artist, length or date added, with a scrubber on long lists
 - Lyrics from the song's tags, or from an `.lrc` or `.txt` file with the same name beside it. Timed lyrics follow the song; tap a line to go to it
@@ -79,6 +83,8 @@ Tamil and Japanese titles can be typed in Latin letters: `mazhai` finds மழ�
 MP3, AAC, ALAC, FLAC, WAV, AIFF and CAF.
 
 Add them from Settings, or copy them into the Cadence folder with Finder or the Files app. Songs in the Music library also show up, except Apple Music downloads, which are DRM-protected.
+
+From a server, these and Opus are played as they are. The server converts anything else to MP3.
 
 </details>
 

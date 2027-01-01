@@ -26,10 +26,11 @@ actor WaveformStore {
         if let hit = memory[name] { return hit.count == WAVE_N ? hit : nil }
         if let task = running[name] { return await task.value }
         let file = dir.appending(path: name)
+        if t.isServed, t.file == nil, !FileManager.default.fileExists(atPath: file.path(percentEncoded: false)) { return nil }          // not all here yet: asked again when it is
         let task = Task.detached(priority: .utility) { () -> [UInt8]? in
             if let d = try? Data(contentsOf: file), d.count == WAVE_N { return [UInt8](d) }
             let began = ContinuousClock.now
-            let v = t.isFile ? Self.sample(t) : await Self.decode(t)
+            let v = t.isFile || t.isServed ? Self.sample(t) : await Self.decode(t)
             log.info("waveform of \(t.title): \(v == nil ? "not readable" : "measured") in \((ContinuousClock.now - began).ms) ms")
             if let v { try? Data(v).write(to: file, options: .atomic) }
             return v
@@ -56,7 +57,7 @@ actor WaveformStore {
 
     /// WAVE_N short stretches of a file.
     private static func sample(_ t: Track) -> [UInt8]? {
-        guard let url = t.url, let file = try? AVAudioFile(forReading: url), file.length > 0 else { return nil }
+        guard let url = t.file, let file = try? AVAudioFile(forReading: url), file.length > 0 else { return nil }
         let frames: AVAudioFrameCount = 2048
         guard let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: frames) else { return nil }
         var level = [Float](repeating: 0, count: WAVE_N)

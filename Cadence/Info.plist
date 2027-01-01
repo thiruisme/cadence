@@ -7,7 +7,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>Cadence</string>
+	<string>$(CADENCE_NAME)</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -28,8 +28,15 @@
 	<false/>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<true/>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsArbitraryLoads</key>
+		<true/>
+	</dict>
 	<key>NSAppleMusicUsageDescription</key>
 	<string>Cadence plays the songs in your Music library. If you sign in to ListenBrainz, the names of the songs you hear are sent there.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Cadence looks for your music server on this network and plays from it.</string>
 	<key>UIAppFonts</key>
 	<array>
 		<string>Coiny-Regular.ttf</string>

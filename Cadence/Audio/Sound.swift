@@ -66,6 +66,7 @@ final class Sound {
     func isOn(_ c: SoundCurve) -> Bool { own.name == c.name && !own.edited }
     var title: String { own.isFlat && !plain ? like.name : own.title }
     func shape(_ d: Deck) {
+        guard on else { d.shape([], level: 0); return }          // the deck is only there for songs of a server: they sound as they are
         let like = bare && plain ? Self.balanced : Tuning.named(like.name)?.curve(inEar: worn.inEar ?? true) ?? like          // a target is not the same for every kind of headphone
         d.shape(worn.bands + like.bands + own.bands, level: worn.level + like.level - room)
     }

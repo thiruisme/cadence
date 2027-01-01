@@ -389,7 +389,7 @@ private struct WideSongs: View {
                         if let disc, band, disc.first == i { DiscBand(disc: disc, name: node.title, inks: c) }
                         HStack(spacing: 0) {
                             if let disc, !band, edge == nil { DiscSpine(disc: disc, at: i - disc.first, alone: content.discs.count == 1, name: node.title, inks: c, row: high) }
-                            RowView(row: ListRow(id: i, items: [items[i]]), mode: mode, numbered: content.numbered, activate: activate, inks: c, edge: 0)
+                            RowView(row: ListRow(id: i, items: [items[i]]), mode: mode, numbered: content.numbered, activate: activate, inks: c, edge: 0).environment(\.counted, setting.sort == 8)
                         }
                     }
                     .overlay(alignment: .topTrailing) {          // the strip's words are drawn: here they are said

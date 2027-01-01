@@ -29,7 +29,7 @@ struct PlayerScreen: View {
         GeometryReader { geo in
             let wide = app.wide, foot = max(0, insets.bottom - 12), bar = geo.size.height - foot - PlayBar.height, top = Float(insets.top)
             let half = (geo.size.width / 2).rounded()
-            let plans = Self.plans(geo.size, wide, half, bar, top, Float(insets.trailing), Output.shared.shown || lyrics.on)
+            let plans = Self.plans(geo.size, wide, half, bar, top, Float(insets.trailing), Output.shared.shown || lyrics.on || History.shared.shown)
             let lift = wide ? geo.size.width - half : plans[0].lift(insets.top)
             ZStack(alignment: .bottom) {
                 if !wide { QueuePage(high: lift + 1, foot: insets.bottom) }
@@ -129,7 +129,7 @@ private struct Margins: View {
     var body: some View {
         let c = Look(AppModel.shared.palette, name: player.current?.albumName ?? "", number: player.current?.trackNo ?? 0)
         GeometryReader { geo in
-            let left = CGFloat(plan.centre - plan.side / 2), right = CGFloat(plan.centre + plan.side / 2), room = CGFloat(plan.right) - right, middle = CGFloat(plan.middle), line = CGFloat(plan.line), wide = plan.lead == 0
+            let left = CGFloat(plan.centre - plan.side / 2), right = CGFloat(plan.centre + plan.side / 2), room = CGFloat(plan.right) - right, words = lyrics.now != nil && lyrics.song == player.current, heard = History.shared.shown ? player.current.map(History.shared.plays) ?? 0 : 0, middle = CGFloat(plan.middle), line = CGFloat(plan.line), wide = plan.lead == 0
             Clock(left: false, look: c).rotationEffect(.degrees(-90)).position(x: left / 2, y: middle)
             Clock(left: true, look: c).rotationEffect(.degrees(90)).position(x: right + room / 2, y: middle)
             sign("shuffle", on: player.shuffle, c) { player.setShuffle(!player.shuffle) }
@@ -155,9 +155,15 @@ private struct Margins: View {
                     .foregroundStyle(c.type.color).padding(.trailing, 16).frame(height: 40).contentShape(.rect)
                 }
                 .buttonStyle(Pressed(shrink: true)).highPriorityGesture(swipe)
-                .frame(maxWidth: CGFloat(plan.print.z) - 56, alignment: .leading).frame(width: CGFloat(plan.print.z), alignment: .leading).position(x: CGFloat(plan.print.x + plan.print.z / 2), y: CGFloat(plan.device))
+                .frame(maxWidth: CGFloat(plan.print.z) - 56 - (heard > 0 ? 58 : 0), alignment: .leading).frame(width: CGFloat(plan.print.z), alignment: .leading).position(x: CGFloat(plan.print.x + plan.print.z / 2), y: CGFloat(plan.device))
             }
-            if lyrics.now != nil, lyrics.song == player.current {
+            // How often it was heard: at the end of that line, or before the way to the words.
+            if heard > 0 {
+                Text("\(heard)×").font(.system(size: 13, weight: .black).width(.expanded).monospacedDigit()).foregroundStyle(c.type.color).lineLimit(1).fixedSize()
+                    .frame(width: 110, alignment: .trailing).position(x: CGFloat(plan.print.x + plan.print.z) - 55 - (words ? 34 : 0), y: CGFloat(plan.device))
+                    .allowsHitTesting(false).accessibilityLabel(plural(heard, "play"))
+            }
+            if words {
                 sign("quote.opening", on: true, c) { lyrics.open = true }.accessibilityLabel("Lyrics").position(x: CGFloat(plan.print.x + plan.print.z) - 14, y: CGFloat(plan.device))
             }
         }

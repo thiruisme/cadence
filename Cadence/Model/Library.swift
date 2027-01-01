@@ -46,7 +46,7 @@ final class Library {
     /// The first picture the app draws waits a moment for what the last run wrote down, which is read in a few milliseconds:
     /// then it opens complete, where it was left, and not on an empty page.
     func start() {
-        let first = Left(), there = FileManager.default.fileExists(atPath: Scanner.indexURL.path(percentEncoded: false))
+        let first = Left(), there = [Scanner.indexURL, Accounts.file].contains { FileManager.default.fileExists(atPath: $0.path(percentEncoded: false)) }
         scan(first)
         if there, first.come.wait(timeout: .now() + .milliseconds(150)) == .success { take(first) }
         watch()
@@ -55,7 +55,7 @@ final class Library {
 
     /// What the last run left, on its way to the main thread: whoever is first there takes it.
     private final class Left: Sendable {
-        struct Things: Sendable { let songs: [Track], tree: Node, lists: [Playlist]? }
+        struct Things: Sendable { let shelf: Shelf, lists: [Playlist]? }
         let come = DispatchSemaphore(value: 0)
         private let box = OSAllocatedUnfairLock<(things: Things?, put: Bool)>(initialState: (nil, false))
         /// Only the first tree goes this way. False for any after it.
@@ -69,7 +69,7 @@ final class Library {
     private func take(_ first: Left) {
         guard let t = first.take() else { return }
         Playlists.shared.take(t.lists)
-        publish(t.songs, t.tree, true)
+        publish(t.shelf, true)
     }
 
     /// For callers that arrive before the first tree does (an intent run while the app was not open).
@@ -81,35 +81,60 @@ final class Library {
     private func scan(_ first: Left? = nil) {
         guard !scanning else { again = true; return }
         scanning = true
-        let media = useMediaLibrary, known = tracks
+        let media = useMediaLibrary, known = tracks, late = !serversKnown
         Task.detached(priority: known == nil ? .userInitiated : .utility) {
-            let kept = Playlists.read()
-            let found = await Scanner.run(known: known, media: media) { songs, tree, whole in
-                if whole, let first, first.put(Left.Things(songs: songs, tree: tree, lists: kept)) { await MainActor.run { Library.shared.take(first) } }
-                else { await MainActor.run { Playlists.shared.take(kept); Library.shared.publish(songs, tree, whole) } }
+            let kept = Playlists.read(), served = late && Served.shared.read()
+            let found = await Scanner.run(known: known, media: media, served: served) { shelf, whole in
+                if whole, let first, first.put(Left.Things(shelf: shelf, lists: kept)) { await MainActor.run { Library.shared.take(first) } }
+                else { await MainActor.run { Playlists.shared.take(kept); Library.shared.publish(shelf, whole) } }
             }
             await MainActor.run {
                 Playlists.shared.take(kept)
+                Served.shared.begin()
                 let lib = Library.shared
+                if served { lib.serversKnown = true }
                 if let found { lib.tracks = found }
                 lib.scanning = false
                 if !lib.loaded { lib.loaded = true; lib.generation += 1 }
-                if lib.again { lib.again = false; lib.rescan() }
+                lib.next()
             }
         }
     }
+    /// What was asked for while there was something else to do.
+    private func next() {
+        if again { again = false; rescan() } else if behind { behind = false; served() }
+    }
 
-    private func publish(_ found: [Track], _ tree: Node, _ whole: Bool) {
-        songs = Dictionary(found.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }); about = nil
+    @ObservationIgnored private var serversKnown = false                          // what the last run left of them has been read
+    @ObservationIgnored private var behind = false                               // the servers have had news while something else was going on
+    @ObservationIgnored private var twins: [String: String] = [:]                // the servers' songs that are on the phone as well, and as what
+
+    /// The servers have other songs than they had: the library is put together again. Nothing is read for that.
+    func served() {
+        guard !scanning, let local = tracks else { behind = true; return }
+        scanning = true
+        let all = Streams.shared.servers.map { ($0.id, $0.catalogue.songs) }
+        Task.detached(priority: .utility) {
+            Served.shared.set(all)
+            let shelf = Scanner.shelf(local)
+            await MainActor.run { let lib = Library.shared; lib.publish(shelf, true); lib.scanning = false; lib.next() }
+        }
+    }
+
+    private func publish(_ shelf: Shelf, _ whole: Bool) {
+        Served.shared.begin()
+        let found = shelf.songs, tree = shelf.tree
+        songs = Dictionary(found.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }); about = nil; twins = shelf.twins; likes = nil
+        Playlists.shared.served()
         tree.put(Playlists.shared.page(), before: "folders")
         root = tree
         trackCount = found.count
         generation += 1
+        if whole { loaded = true; History.shared.settle() }
         #if DEBUG || TRIALS
-        if whole, !loaded { log.info("library: \(found.count) songs, \(Load.age) ms after the start") }
+        if whole, generation == 1 { log.info("library: \(found.count) songs, \(Load.age) ms after the start") }
         #endif
         guard whole else { return }                  // the rest of an import is still to come: what is remembered of the last run waits for it
-        loaded = true
         ArtStore.shared.warm(tree.child(key: "albums")?.children.flatMap(\.directTracks) ?? [])
         Player.shared.libraryChanged()
         AppModel.shared.restoreOnce()                // here and not when the page hears of it: the first picture is then already the right one
@@ -159,10 +184,18 @@ final class Library {
         lists += 1
     }
 
-    func song(_ id: String) -> Track? { songs[id] }
+    func song(_ id: String) -> Track? { songs[id] ?? twins[id].flatMap { songs[$0] } }
+    var allSongs: [Track] { songs.values.sorted { $0.id < $1.id } }
+    /// The same song as this server knows it; nil: it is not there.
+    func song(_ id: String, on account: String) -> String? {
+        if let s = Track.served(id), s.account == account { return s.song }
+        if likes == nil { likes = Dictionary(grouping: twins.keys) { twins[$0]! } }
+        return likes?[id]?.lazy.compactMap(Track.served).first { $0.account == account }?.song
+    }
+    @ObservationIgnored private var likes: [String: [String]]?                    // the twins the other way round, made when first needed
     /// A playlist's song: by its id, or, if its file is not there any more, one that says the same of itself and is as long.
     func song(_ s: Playlist.Song) -> Track? {
-        if let t = songs[s.id] { return t }
+        if let t = song(s.id) { return t }
         if about == nil { about = Dictionary(grouping: songs.values) { Playlist.Song.about($0.title, $0.artist, $0.album) } }
         return about?[s.about]?.filter { abs($0.duration - s.duration) < 2 }.min { $0.id < $1.id }
     }
@@ -195,6 +228,9 @@ private struct SavedIndex: Codable {
     var tracks: [Track]
 }
 
+/// The library as it is shown.
+struct Shelf: Sendable { let songs: [Track], tree: Node, twins: [String: String] }
+
 enum Scanner {
     static let audioExtensions: Set<String> = ["mp3", "m4a", "m4b", "aac", "wav", "aif", "aiff", "caf", "flac", "alac"]
     private static let pictureExtensions: Set<String> = ["jpg", "jpeg", "png", "heic", "webp"]
@@ -208,15 +244,17 @@ enum Scanner {
     private static func byID(_ t: [Track]) -> [String: Track] { Dictionary(t.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }) }
 
     /// `known`: what the last scan of this run found; nil at launch, and then it is what the last run wrote down.
+    /// `served`: the servers' songs have just been read, and have not been shown yet.
     /// `publish` gets every tree there is to show; `whole` is false for one with songs still missing, during a first import.
     /// Returns nil if the music folder could not be read: then nothing is known, and nothing changes.
-    static func run(known: [Track]?, media: Bool, publish: @Sendable (_ songs: [Track], _ tree: Node, _ whole: Bool) async -> Void) async -> [Track]? {
+    static func run(known: [Track]?, media: Bool, served: Bool, publish: @Sendable (_ shelf: Shelf, _ whole: Bool) async -> Void) async -> [Track]? {
         let began = ContinuousClock.now
         var saved = known ?? [], stale = false
         if known == nil, let data = try? Data(contentsOf: indexURL), let idx = try? PropertyListDecoder().decode(SavedIndex.self, from: data), idx.version >= 3 {
             saved = idx.tracks; stale = idx.version != SavedIndex.now
-            if !saved.isEmpty { await publish(saved, buildTree(saved), true) }
         }
+        let new = served && !Served.shared.isEmpty
+        if known == nil && !saved.isEmpty || new { await publish(shelf(saved), true) }
         let loaded = ContinuousClock.now
 
         // What is on disk now.
@@ -248,7 +286,7 @@ enum Scanner {
                     tracks[i] = t; tracks[i].added = added; unread.remove(i); add()
                     if !unread.isEmpty, ContinuousClock.now - shown > .seconds(2) {
                         let sofar = filed(tracks.indices.filter { !unread.contains($0) }.map { tracks[$0] }, covers)
-                        await publish(sofar, buildTree(sofar), false)
+                        await publish(shelf(sofar), false)
                         if saved.isEmpty { save(sofar) }
                         shown = .now
                     }
@@ -260,12 +298,18 @@ enum Scanner {
 
         let changed = stale || tracks.count != saved.count || !toRead.isEmpty || zip(tracks, saved).contains { !$0.looks(like: $1) }
         if changed {
-            await publish(tracks, buildTree(tracks), true)
+            await publish(shelf(tracks), true)
             save(tracks)
         }
         let done = ContinuousClock.now
         log.info("library: \(tracks.count) songs, \(toRead.count) tags read, saved index \((loaded - began).ms) ms, disk check \((done - loaded).ms) ms\(changed ? ", index rewritten" : "")")
         return tracks
+    }
+
+    /// The phone's songs and the servers' together.
+    static func shelf(_ local: [Track]) -> Shelf {
+        let (songs, twins) = Served.shared.joined(local)
+        return Shelf(songs: songs, tree: buildTree(songs), twins: twins)
     }
 
     private static func save(_ tracks: [Track]) {

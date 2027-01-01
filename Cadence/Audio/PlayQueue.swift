@@ -87,17 +87,22 @@ struct PlayQueue: Sendable {
 
     // ---------- Going through it ----------
 
-    private func place(_ d: Int, round: Bool) -> Int? {
-        let n = order.count, p = pos + d
-        if n == 0 { return nil }
-        if p < 0 { return round ? n - 1 : nil }
-        if p >= n { return round ? 0 : nil }
-        return p
+    /// Songs that `can` says cannot be played now are passed over.
+    private func place(_ d: Int, round: Bool, _ can: (Track) -> Bool) -> Int? {
+        let n = order.count, way = d < 0 ? -1 : 1
+        var p = pos, left = abs(d)
+        for _ in 0..<n {
+            p += way
+            if p < 0 { guard round else { return nil }; p = n - 1 }
+            if p >= n { guard round else { return nil }; p = 0 }
+            if can(songs[order[p]]) { left -= 1; if left == 0 { return p } }
+        }
+        return nil
     }
     /// The song `d` places on. `round`: the queue begins again at its end.
-    func peek(_ d: Int, round: Bool) -> Track? { place(d, round: round).map { songs[order[$0]] } }
-    mutating func step(_ d: Int, round: Bool) -> Bool {
-        guard let p = place(d, round: round) else { return false }
+    func peek(_ d: Int, round: Bool, can: (Track) -> Bool = { _ in true }) -> Track? { place(d, round: round, can).map { songs[order[$0]] } }
+    mutating func step(_ d: Int, round: Bool, can: (Track) -> Bool = { _ in true }) -> Bool {
+        guard let p = place(d, round: round, can) else { return false }
         pos = p
         pass()
         return true

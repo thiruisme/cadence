@@ -15,6 +15,7 @@ final class ArtStore: Sendable {
     private let thumbs = PictureCache()
     private let palettes = PaletteBook()
     private let loader = ArtLoader()
+    private let warming = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
     private let blank = OSAllocatedUnfairLock(initialState: Set<String>())         // covers that turned out not to be readable: not tried again in this run
 
     private func key(_ t: Track, _ px: Int) -> String { "\(t.artKey)#\(px)" }
@@ -49,7 +50,7 @@ final class ArtStore: Sendable {
     func cgImage(_ t: Track?, px: Int, _ priority: TaskPriority = .userInitiated) async -> CGImage? {
         guard let t, t.hasArt, !isBlank(t) else { return nil }
         let cg = await loader.load(t, px: px, priority)
-        if cg == nil { blank.withLock { _ = $0.insert(t.artKey) } }
+        if cg == nil, !t.isServed { blank.withLock { _ = $0.insert(t.artKey) } }          // a server's may only be out of reach
         return cg
     }
     private func isBlank(_ t: Track) -> Bool { blank.withLock { $0.contains(t.artKey) } }
@@ -71,16 +72,19 @@ final class ArtStore: Sendable {
 
     /// Finds the colours of every cover that has none yet, one after the other, so that pages open in their own. `tracks`: all there are.
     func warm(_ tracks: [Track]) {
-        Task.detached(priority: .utility) { [self] in
+        let task = Task.detached(priority: .utility) { [self] in
             let all = Set(tracks.map(\.artKey))
             var seen = Set<String>(), new = 0
             for t in tracks where t.hasArt && seen.insert(t.artKey).inserted && palettes[t.artKey] == nil {
+                guard !Task.isCancelled else { return }
+                if t.isServed, StreamDesk.shared.way != .free { continue }          // a cover from a server is only fetched ahead where that costs nothing
                 _ = await palette(t, .utility)
                 new += 1
                 if new % 60 == 0 { palettes.save(only: all) }          // a large library takes a while, and may be left before the end
             }
             palettes.save(only: all)
         }
+        warming.withLock { w in w?.cancel(); w = task }          // one library after another: only the last counts
     }
 
     /// Out of sight the app keeps hardly any pictures: what is small in memory is left to play on.
@@ -208,6 +212,7 @@ private actor ArtLoader {
         case .embedded:
             guard let url = t.url else { return nil }
             data = await Embedded.cover((try? await AVURLAsset(url: url).load(.metadata)) ?? [], url)
+        case .served(let account, let cover): data = await StreamCovers.shared.data(account, cover, px: px)
         case .media(let id):
             let q = MPMediaQuery.songs()
             q.addFilterPredicate(MPMediaPropertyPredicate(value: NSNumber(value: id), forProperty: MPMediaItemPropertyPersistentID))

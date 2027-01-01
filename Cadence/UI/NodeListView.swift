@@ -13,12 +13,12 @@ final class ContentCache {
     private var generation = -1
     private var store: [String: ListContent] = [:]
     /// Playlists change without the rest of the library.
-    private func stamp(_ n: Node) -> Int { n.keyPath.first == "playlists" ? Library.shared.lists : 0 }
+    private func stamp(_ n: Node, _ sort: Int) -> Int { (n.keyPath.first == "playlists" ? Library.shared.lists : 0) + (sort == 8 ? History.shared.version << 24 : 0) }
 
     func content(_ node: Node, _ setting: ViewSetting) -> ListContent {
         let gen = Library.shared.generation
         if gen != generation { generation = gen; store = [:] }
-        let key = "\(node.keyPath.joined(separator: "\u{1f}"))|\(setting.mode.rawValue)|\(setting.sort)|\(setting.reverse)|\(stamp(node))"
+        let key = "\(node.keyPath.joined(separator: "\u{1f}"))|\(setting.mode.rawValue)|\(setting.sort)|\(setting.reverse)|\(stamp(node, setting.sort))"
         if let hit = store[key] { return hit }
         if store.count > 12 { store = [:] }
         let c = ListContent.build(node: node, setting: setting)
@@ -124,6 +124,7 @@ private struct LibraryHome: View {
                         Task { await app.askForMusicLibraryOnce() }
                     }
                 }
+                Slab(title: "Music server", symbol: "server.rack", ground: c.poster[4], type: c.over(c.poster[4])) { Panels.shared.show(.serverNew) }
             }
         }
     }
@@ -229,7 +230,7 @@ private struct NodePage: View {
                             if let disc, band, disc.first == row.id { DiscBand(disc: disc, name: node.title, inks: c) }
                             HStack(spacing: 0) {
                                 if let disc, !band { DiscSpine(disc: disc, at: row.id - disc.first, alone: content.discs.count == 1, name: node.title, inks: c, row: setting.mode == .compact ? 60 : 72) }
-                                RowView(row: row, mode: setting.mode, numbered: content.numbered, activate: activate, inks: c, edge: edge)
+                                RowView(row: row, mode: setting.mode, numbered: content.numbered, activate: activate, inks: c, edge: edge).environment(\.counted, setting.sort == 8)
                             }
                         }
                             .padding(.trailing, trail)
@@ -508,6 +509,11 @@ private struct AlbumHeader: View {
 
 // ---------- Rows ----------
 
+extension EnvironmentValues {
+    /// The list goes by how often its songs were heard, so it says how often, whatever the settings are.
+    @Entry var counted = false
+}
+
 struct RowView: View {
     let row: ListRow
     let mode: ViewMode
@@ -558,6 +564,7 @@ private struct ItemButton: View {
     let numbered: Bool
     let activate: (Node) -> Void
     let inks: Palette
+    @Environment(\.counted) private var counted
     var edge: CGFloat = 0               // on the right: the strip stands there, on the row's own colour
     private let player = Player.shared
     static func shape(_ m: ViewMode) -> CGFloat { m == .grid2 ? 0.66 : 0.72 }
@@ -596,6 +603,17 @@ private struct ItemButton: View {
             Image(systemName: "heart.fill").font(.system(size: 13, weight: .black)).foregroundStyle(second(playing)).padding(.trailing, mode == .compact ? 9 : 0).accessibilityLabel("Favourite")
         }
     }
+    /// How often it was heard, if the lists are to say so, and whether it is on the phone to stay.
+    @ViewBuilder private func facts(_ playing: Bool) -> some View {
+        if let t = item.track {
+            if History.shared.listed || counted, case let n = History.shared.plays(t), n > 0 {
+                Text("\(n)×").font(.tall(18)).monospacedDigit().lineLimit(1).fixedSize().foregroundStyle(second(playing).opacity(0.75)).padding(.trailing, mode == .compact ? 9 : 0).accessibilityLabel(plural(n, "play"))
+            }
+            if t.isServed, FarState.shared.stand(t) == .kept {
+                Image(systemName: "arrow.down").font(.system(size: 12, weight: .black)).foregroundStyle(second(playing)).padding(.trailing, mode == .compact ? 9 : 0).accessibilityLabel("Downloaded")
+            }
+        }
+    }
     private func rule(_ c: Color) -> some View { Rectangle().fill(c.opacity(0.22)).frame(height: 1) }
 
     private func compact(_ playing: Bool) -> some View {
@@ -607,12 +625,12 @@ private struct ItemButton: View {
             }
             name(34)
             Spacer(minLength: 10)
-            if item.kind == .track { heart(playing); time(playing) }
+            if item.kind == .track { facts(playing); heart(playing); time(playing) }
             else { Tally(count: item.children.count, inks: inks, on: inks.poster[4], seed: nameHash(item.title), side: 38) }
         }
         .padding(.leading, 16).padding(.trailing, 16 + edge)
         .frame(height: 60)
-        .foregroundStyle(c.type).background(c.ground)
+        .foregroundStyle(c.type).opacity(FarState.shared.ink(item.track)).background(c.ground)
         .overlay(alignment: .bottom) { rule(c.type).padding(.trailing, edge) }
         .contentShape(.rect)
     }
@@ -629,12 +647,13 @@ private struct ItemButton: View {
                 .layoutPriority(1)
                 Spacer(minLength: 8)
                 if playing { PlayingMark(ink: c.type) }
+                facts(playing)
                 heart(playing)
                 if !item.detail.isEmpty { time(playing) }
             }
             .padding(.trailing, 16 + edge)
             .frame(height: 72)
-            .foregroundStyle(c.type).background(c.ground)
+            .foregroundStyle(c.type).opacity(FarState.shared.ink(item.track)).background(c.ground)
             .overlay(alignment: .bottom) { rule(c.type).padding(.leading, 72).padding(.trailing, edge) }
             .contentShape(.rect)
         } else {

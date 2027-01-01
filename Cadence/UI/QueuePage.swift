@@ -225,7 +225,7 @@ private struct QueueRow: View {
                     Text(formatTime(t.duration)).font(.tall(23)).monospacedDigit().fixedSize()
                 }
                 .padding(.trailing, 16).frame(height: 64)
-                .foregroundStyle(type.color).background(ground.color)
+                .foregroundStyle(type.color).opacity(FarState.shared.ink(t)).background(ground.color)
                 .overlay(alignment: .bottom) { Rectangle().fill(type.color.opacity(0.22)).frame(height: 1).padding(.leading, 64) }
                 .contentShape(.rect)
             }

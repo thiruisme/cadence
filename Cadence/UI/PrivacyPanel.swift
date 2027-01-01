@@ -8,7 +8,8 @@ struct PrivacyNote: View {
 
     private static let parts = [
         ("eye.slash.fill", "No tracking", "No account, no ads, no analytics. Whoever makes Cadence learns nothing about you."),
-        ("music.note.house.fill", "Your music stays", "Songs, playlists and settings are kept on this device and in your own backups. The Music library is only read, never changed."),
+        ("music.note.house.fill", "Your music stays", "Songs, playlists, play counts and settings are kept on this device and in your own backups. The Music library is only read, never changed."),
+        ("server.rack", "Your server", "Only if you sign in to one. Cadence then asks it for its songs and playlists, and tells it what you play and what you mark as a favourite. Your password is not kept, only a key, in this device’s keychain."),
         ("dot.radiowaves.left.and.right", "ListenBrainz", "Only if you sign in. Then each song you hear goes to listenbrainz.org, under your name: artist, album, title, track number, length and time. Your token stays in this device’s keychain. Sign out, and it is deleted and nothing more is sent. What was sent before, you can delete on ListenBrainz."),
     ]
 
@@ -19,7 +20,7 @@ struct PrivacyNote: View {
                 .padding(16).frame(maxWidth: .infinity).frame(height: 124).background(top.color)
                 .accessibilityElement().accessibilityLabel("Privacy").accessibilityAddTraits(.isHeader)
             ForEach(Array(Self.parts.enumerated()), id: \.offset) { i, part in
-                let ground = p.poster[[3, 4, 1][i]], type = p.over(ground).color
+                let ground = p.poster[[3, 4, 1, 3][i]], type = p.over(ground).color
                 HStack(alignment: .top, spacing: 14) {
                     Image(systemName: part.0).font(.system(size: 32, weight: .black)).frame(width: 50, height: 38).accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 6) {

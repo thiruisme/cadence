@@ -18,6 +18,8 @@ struct SettingsPage: View {
     private let player = Player.shared
     private let panels = Panels.shared
     private let arriving = Import.shared
+    private let far = Streams.shared
+    private let history = History.shared
     @State private var music = Library.shared.useMediaLibrary
     @State private var place = ScrollPosition(y: SettingsPage.down)
     @State private var began = SettingsPage.down
@@ -41,11 +43,11 @@ struct SettingsPage: View {
                         // Two columns, and the lines as high as lets all of it stand under the title.
                         let high = geo.size.height + geo.safeAreaInsets.bottom - 104 - WideRoom.foot, line = max(44, min(60, (high - Self.head * 2 - 12) / 8))
                         HStack(alignment: .top, spacing: 0) {
-                            VStack(spacing: 0) { playback(p, line); privacy(p, line) }.frame(maxWidth: .infinity)
-                            VStack(spacing: 0) { songs(p, line); looks(p, line) }.frame(maxWidth: .infinity)
+                            VStack(spacing: 0) { playback(p, line); if far.isEmpty { privacy(p, line) } else { looks(p, line) } }.frame(maxWidth: .infinity)
+                            VStack(spacing: 0) { songs(p, line); servers(p, line); downloads(p, line); if far.isEmpty { looks(p, line) } else { privacy(p, line) } }.frame(maxWidth: .infinity)
                         }
                     } else {
-                        VStack(spacing: 0) { playback(p, 56); songs(p, 56); looks(p, 56); privacy(p, 56) }.padding(.bottom, 12)
+                        VStack(spacing: 0) { playback(p, 56); songs(p, 56); servers(p, 56); downloads(p, 56); looks(p, 56); privacy(p, 56) }.padding(.bottom, 12)
                     }
                 }
                 .scrollIndicators(.hidden).scrollPosition($place)
@@ -96,7 +98,67 @@ struct SettingsPage: View {
                 else { Task { await app.askForMusicLibraryOnce() } }
             }
             does("Add files", arriving.copying ? "Adding" : "", "plus", p, line) { arriving.picking = true }
-            does("Check for new songs", library.scanning ? "Checking" : plural(library.trackCount, "song"), "arrow.clockwise", p, line) { library.rescan() }
+            does("Check for new songs", library.scanning ? "Checking" : plural(library.trackCount, "song"), "arrow.clockwise", p, line) { library.rescan(); far.refresh(now: true) }
+        }
+    }
+
+    /// Music that is on a server, and how it comes from there.
+    private func servers(_ p: Palette, _ line: CGFloat) -> some View {
+        group("Servers", p) {
+            ForEach(far.servers) { s in opens(s.account.server, Self.state(s), p, line) { panels.show(.server(s.id)) } }
+            does(far.isEmpty ? "Add music server" : "Add another server", "", "plus", p, line) { panels.show(.serverNew) }
+            if !far.isEmpty {
+                steps("Wi-Fi quality", Self.qualities, far.quality, \.name, p, line) { far.quality = $0 }
+                steps("Mobile quality", Self.qualities, far.mobileQuality, \.name, p, line) { far.mobileQuality = $0 }
+                steps("Recent songs limit", [1, 2, 4, 8, 16, 32, 64, 0], far.room, { $0 == 0 ? "No limit" : "\($0) GB" }, p, line) { far.room = $0 }
+                let _ = far.arrivals, now = StreamDesk.shared.store.room.passing
+                does("Clear recent songs", now == 0 ? "None" : Self.size(now), "xmark", p, line) { far.forgetPassing() }
+            }
+        }
+    }
+    /// What of it is on the phone to stay.
+    @ViewBuilder private func downloads(_ p: Palette, _ line: CGFloat) -> some View {
+        if !far.isEmpty {
+            group("Downloads", p) {
+                let smart = Smart.shared
+                steps("Download quality", Self.qualities, far.keptQuality, \.name, p, line) { far.keptQuality = $0 }
+                toggle("Use mobile data", far.keepOnMobile, p, line) { far.keepOnMobile.toggle() }
+                toggle("Smart downloads", smart.on, p, line) { smart.on.toggle() }
+                if smart.on {
+                    steps("Smart storage limit", [1, 2, 5, 10, 20, 50, 100], smart.room, { "\($0) GB" }, p, line) { smart.room = $0 }
+                    row("Smart songs", Self.stock(smart), p, line) { EmptyView() }
+                }
+            }
+        }
+    }
+    private static let qualities: [Quality] = [.low, .medium, .high, .original]
+    private static func size(_ n: Int64) -> String { ByteCountFormatter.string(fromByteCount: n, countStyle: .file) }
+    private static func stock(_ s: Smart) -> String {
+        let n = s.stock
+        guard s.known.enough else {
+            let k = s.known, left = max(0, Habits.Known.plays - k.plays)
+            return left > 0 ? "After \(plural(left, "more play"))" : "After \(plural(max(1, Habits.Known.days - k.days), "more day"))"
+        }
+        return (n.here < n.wanted ? "\(n.here) of \(plural(n.wanted, "song"))" : plural(n.here, "song")) + ", " + size(n.size)
+    }
+    private static func state(_ s: Server) -> String {
+        switch s.mood {
+        case .fine: plural(s.songs, "song")
+        case .looking(let d): d > 0 ? "\(Int(d * 100)) %" : "Checking"
+        case .away: "Not reachable"
+        case .refused: "Signed out"
+        case .strange: "New certificate"
+        }
+    }
+    /// One of several, one step at a time.
+    private func steps<T: Equatable>(_ title: String, _ all: [T], _ now: T, _ name: @escaping (T) -> String, _ p: Palette, _ line: CGFloat, set: @escaping (T) -> Void) -> some View {
+        let i = all.firstIndex(of: now) ?? 0
+        return row(title, name(now), p, line) {
+            HStack(spacing: 0) { ForEach([-1, 1], id: \.self) { d in
+                let there = all.indices.contains(i + d)
+                Button { if there { set(all[i + d]); Haptics.shared.play(.tick) } else { Haptics.shared.play(.edge) } } label: { sign(d < 0 ? "minus" : "plus", p).opacity(there ? 1 : 0.35).frame(width: 40, height: line).contentShape(.rect) }
+                    .buttonStyle(Pressed(shrink: true)).accessibilityLabel("\(title), \(d < 0 ? "less" : "more")").accessibilityValue(name(now))
+            } }
         }
     }
 
@@ -116,6 +178,8 @@ struct SettingsPage: View {
                 } }
             }
             toggle("Name single discs too", discs.always, p, line) { discs.always.toggle() }
+            toggle("Play count in player", history.shown, p, line) { history.shown.toggle() }
+            toggle("Play counts in lists", history.listed, p, line) { history.listed.toggle() }
             toggle("Show arrows in lists", app.marked, p, line) { app.marked.toggle() }
             toggle("Reduce motion", Motion.shared.still, p, line) { Motion.shared.toggle() }
         }
@@ -127,6 +191,7 @@ struct SettingsPage: View {
         return group("Account and privacy", p) {
             opens("ListenBrainz", !there ? "Off" : waiting > 0 ? "\(waiting) waiting" : "On", p, line) { panels.show(.listens) }
             opens("Privacy", "", p, line) { panels.show(.privacy) }
+            row("Plays counted", history.all.formatted(), p, line) { EmptyView() }.accessibilityElement(children: .combine)
         }
     }
 

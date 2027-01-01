@@ -20,6 +20,8 @@ final class Panels {
         case icon                           // the app's own
         case listens                        // where songs are reported to, and as whom
         case privacy                        // what stays on the phone, and what does not
+        case serverNew                      // music on a server: finding one and signing in
+        case server(String), serverAgain(String), serverAddress(String)          // one of them; signing in again; another way to it
 
         var isDrawnOn: Bool { if case .equaliser = self { true } else { false } }
     }
@@ -120,6 +122,10 @@ private struct PanelView: View {
         case .icon: IconChoice(foot: foot)
         case .listens: ListenBrainzChoice(foot: foot, high: high)
         case .privacy: PrivacyNote(foot: foot)
+        case .serverNew: ServerEntry(foot: foot, high: high)
+        case .server(let id): if let s = Streams.shared.server(id) { ServerCard(server: s, foot: foot, high: high) }
+        case .serverAgain(let id): if let s = Streams.shared.server(id) { ServerEntry(to: s, again: s.found, foot: foot, high: high) }
+        case .serverAddress(let id): if let s = Streams.shared.server(id) { ServerEntry(to: s, foot: foot, high: high) }
         case .add(let tracks, let n): PlaylistChoice(tracks: tracks, node: n, foot: foot, high: high)
         case .name(let id, let tracks): Naming(id: id, tracks: tracks, above: app.wide ? 0 : above, foot: foot, high: high)
         case .delete(let id):
@@ -171,14 +177,15 @@ private struct PanelView: View {
         if !tracks.isEmpty {
             out.append([Offer(title: "Play next", symbol: "arrow.up.to.line") { queue(tracks, .top) }, Offer(title: "Play last", symbol: "arrow.down.to.line") { queue(tracks, .bottom) }])
             out.append([add(tracks, n)] + (n.track.map { [favourite($0)] } ?? []))
-            if list.kind == .playlist, list.key != Playlists.favourites, n.track != nil {
+            if let d = download(tracks, n) { out.append([d]) }
+            if list.kind == .playlist, list.key != Playlists.favourites, !Playlists.shared.fixed.contains(list.key), n.track != nil {
                 out.append([Offer(title: "Take out", symbol: "xmark", label: "Take out of \(list.title)") {
                     withAnimation(.snappy) { Playlists.shared.remove(n.key, from: list.key) }
                     Haptics.shared.play(.tick)
                 }])
             }
         }
-        if n.kind == .playlist, n.key != Playlists.favourites { out.append(playlist(n)) }
+        if n.kind == .playlist, n.key != Playlists.favourites, !Playlists.shared.fixed.contains(n.key) { out.append(playlist(n)) }
         if let t = n.track { let p = places(t, but: list); if !p.isEmpty { out.append(p) } }
         return out
     }
@@ -191,6 +198,17 @@ private struct PanelView: View {
 
     private func queue(_ tracks: [Track], _ place: PlayQueue.Place) { player.enqueue(tracks, place); Haptics.shared.play(.land) }
     private func add(_ tracks: [Track], _ n: Node?) -> Offer { Offer(title: "Add to playlist", symbol: "plus") { panels.show(Playlists.shared.own.isEmpty ? .name(nil, tracks) : .add(tracks, to: n)) } }
+    /// Songs of a server can be had on the phone for good.
+    private func download(_ tracks: [Track], _ n: Node) -> Offer? {
+        let far = tracks.compactMap(\.served)
+        guard !far.isEmpty else { return nil }
+        let s = Streams.shared, list = Playlist.served(n.key), on = list.map { s.isKept(list: $0.list, $0.account) } ?? far.allSatisfy { s.isKept($0.account, $0.song) }
+        return Offer(title: on ? "Remove download" : "Download", symbol: on ? "xmark" : "arrow.down") {
+            if let list { s.keep(list: list.list, list.account, !on) } else { s.keep(far, !on) }
+            Book.shared.mark(tracks.filter(\.isServed), on ? "unkept" : "kept")
+            Haptics.shared.play(on ? .tick : .land)
+        }
+    }
     private func favourite(_ t: Track) -> Offer {
         let on = Playlists.shared.isFavourite(t)
         return Offer(title: on ? "Unfavourite" : "Favourite", symbol: on ? "heart.slash.fill" : "heart.fill") {
@@ -286,15 +304,15 @@ private struct PageChoices: View {
 
     /// The sizes on one band, the orders on another: what is chosen is lit.
     private func choices(_ p: Palette, _ setting: ViewSetting) -> some View {
-        let orders = ViewSettings.sortChoices(node), two = orders.count > 3
+        let orders = ViewSettings.sortChoices(node), two = orders.count > 3, fixed = Playlists.shared.fixed.contains(node.key)          // someone else's, on a server
         return VStack(spacing: 0) {
             HStack(spacing: 0) {
                 Slab(title: "Search", symbol: "magnifyingglass", ground: p.poster[3], type: p.over(p.poster[3])) { panels.close(); AppModel.shared.search() }
-                if node.kind == .playlist, !node.children.isEmpty {
+                if node.kind == .playlist, !fixed, !node.children.isEmpty {
                     Slab(title: "Move songs", symbol: "arrow.up.arrow.down", ground: p.poster[1], type: p.over(p.poster[1])) { panels.close(); ArrangePage.open(node) }
                 }
             }
-            if node.kind == .playlist, node.key != Playlists.favourites {
+            if node.kind == .playlist, !fixed, node.key != Playlists.favourites {
                 HStack(spacing: 0) {
                     Slab(title: "Rename", symbol: "pencil", ground: p.poster[0], type: p.over(p.poster[0])) { panels.show(.name(node.key, node.allTracks)) }
                     Slab(title: "Delete", symbol: "trash.fill", ground: p.poster[4], type: p.over(p.poster[4])) { panels.show(.delete(node.key)) }
@@ -318,7 +336,7 @@ private struct PageChoices: View {
                 HStack(spacing: 0) {
                     ForEach(rows[r], id: \.id) { o in
                         let on = o.id == setting.sort || orders.count == 1, ground = p.poster[on ? 0 : 4]
-                        Slab(title: o.label, symbol: on ? (setting.reverse != (o.id == 7) ? "arrow.down" : "arrow.up") : nil, ground: ground, type: p.over(ground), foot: r == rows.count - 1 ? foot : 0) {
+                        Slab(title: o.label, symbol: on ? (setting.reverse != (o.id >= 7) ? "arrow.down" : "arrow.up") : nil, ground: ground, type: p.over(ground), foot: r == rows.count - 1 ? foot : 0) {
                             var s = setting
                             s.reverse = on ? !setting.reverse : false          // the order there is, chosen again, is turned round
                             if !on { s.sort = o.id }
@@ -363,7 +381,7 @@ private struct PlaylistChoice: View {
     var body: some View {
         let _ = library.lists
         let used = Dictionary(Playlists.shared.all.map { ($0.id, $0.used) }, uniquingKeysWith: { a, _ in a })
-        let lists = (library.node(keyPath: ["playlists"])?.children ?? []).filter { $0 !== node && $0.key != Playlists.favourites }.sorted { (used[$0.key] ?? 0) > (used[$1.key] ?? 0) }
+        let lists = (library.node(keyPath: ["playlists"])?.children ?? []).filter { $0 !== node && $0.key != Playlists.favourites && !Playlists.shared.fixed.contains($0.key) && Playlists.shared.takes($0.key, tracks) }.sorted { (used[$0.key] ?? 0) > (used[$1.key] ?? 0) }
         let t = tracks.first, name = node?.title ?? t?.title ?? ""
         Inked(track: t, name: t?.albumName ?? name) { p in
             VStack(spacing: 0) {

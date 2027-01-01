@@ -9,6 +9,7 @@ import SwiftUI
 
 @main
 struct CadenceApp: App {
+    @UIApplicationDelegateAdaptor(Woken.self) private var woken
     @Environment(\.scenePhase) private var phase
     @State private var away = false
 
@@ -18,6 +19,7 @@ struct CadenceApp: App {
         #endif
         Library.shared.start()
         Scrobbler.shared.start()
+        History.shared.load()
         Intents.connect()
         Task { _ = Player.shared }                          // also when the phone starts the app without a screen, for a button on the headphones: the player answers those
     }
@@ -31,8 +33,16 @@ struct CadenceApp: App {
             Player.shared.unseen = now == .background
             Smooth.shared.rest(now == .background)
             if now == .background { AppModel.shared.save(); away = true; ArtStore.shared.rest(true) }
-            if now == .active, away { away = false; ArtStore.shared.rest(false); Library.shared.rescan() }          // music may have been dropped in through Files or Finder meanwhile
+            if now == .active, away { away = false; ArtStore.shared.rest(false); Library.shared.rescan(); Streams.shared.refresh(); Smart.shared.think() }          // music may have been dropped in through Files or Finder meanwhile
         }
+    }
+}
+
+/// iOS starts the app for this when songs it was fetching have come.
+final class Woken: NSObject, UIApplicationDelegate {
+    func application(_ a: UIApplication, handleEventsForBackgroundURLSession id: String, completionHandler done: @escaping () -> Void) {
+        nonisolated(unsafe) let done = done
+        Keeper.shared.onEnd { DispatchQueue.main.async { done() } }
     }
 }
 
@@ -235,12 +245,15 @@ final class AppModel {
             if UserDefaults.standard.bool(forKey: "playerOpen") { playerOpen = true }
         }
         #if DEBUG || TRIALS
+        if let i = Trial.words.firstIndex(of: "-rehearse") { let parts = Trial.words.dropFirst(i + 1).first ?? "play"; Task { await Rehearsal.run(parts) } }
         if Trial.has("-settings") { path = [NodePath(keys: [SettingsPage.key])] }
         if Trial.has("-arrange"), let n = Library.shared.node(keyPath: path.last?.keys ?? []) { ArrangePage.open(n) }
         if Trial.has("-panel"), let n = path.last.flatMap({ Library.shared.node(keyPath: $0.keys) }) { Panels.shared.show(.page(n)) }
         if Trial.has("-ending") { Task { await Player.shared.trialEnding() } }
         if Trial.has("-car") { Task { await CarScene.trial() } }
         if Trial.has("-equaliser") { Panels.shared.show(.equaliser) }
+        if Trial.has("-smart") { Task { try? await Task.sleep(for: .seconds(1)); log.info("REHEARSE smart \(Smart.shared.on) \(UserDefaults.standard.bool(forKey: "smartOn")) \(String(describing: Smart.shared.stock)) \(String(describing: Smart.shared.known))") } }
+        if Trial.has("-server") { Task { try? await Task.sleep(for: .seconds(1)); Panels.shared.show(Trial.has("-newserver") ? .serverNew : Streams.shared.servers.first.map { .server($0.id) } ?? .serverNew) } }
         if Trial.has("-crescendo") { Task { try? await Task.sleep(for: .seconds(3)); Player.shared.trialCrescendo() } }
         if Trial.has("-next") { Task { try? await Task.sleep(for: .seconds(5)); Player.shared.step(1) } }
         if Trial.has("-lyrics") { Task { try? await Task.sleep(for: .seconds(2)); Lyrics.shared.open = true } }

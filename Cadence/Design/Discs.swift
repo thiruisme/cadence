@@ -119,6 +119,7 @@ struct BeatKeeper: View {
         let on = player.isPlaying && !app.playerOpen && phase == .active && !Motion.shared.still, song = on ? player.current : nil
         Color.clear.accessibilityHidden(true).task(id: song?.id) {
             guard let song else { return }
+            _ = await FarState.shared.whole(song)
             let seed = nameHash(song.id), score = await SongMapStore.shared.map(for: song).map { Score($0, seed: seed) } ?? Score(seed: seed)
             var last = score.step(player.time)
             while !Task.isCancelled {

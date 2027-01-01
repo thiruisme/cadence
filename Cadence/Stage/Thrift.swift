@@ -3,13 +3,13 @@
 import QuartzCore
 import UIKit
 
-/// The app is running one of its own tests: -scroll, -load and -rest below, -demo in StageView. Nothing that happens in one is remembered:
+/// The app is running one of its own tests: -scroll, -load and -rest below, -demo in StageView, -rehearse in Rehearsal. Nothing that happens in one is remembered:
 /// not the song, the queue, the page or the way a list is shown. None of them is in the app people get: build with TRIALS to have them.
 enum Trial {
     #if DEBUG || TRIALS
     static let words = CommandLine.arguments
     static func has(_ w: String) -> Bool { words.contains(w) }
-    static let on = ["-scroll", "-load", "-rest", "-demo"].contains(where: has)
+    static let on = ["-scroll", "-load", "-rest", "-demo", "-rehearse"].contains(where: has)
     #else
     static let on = false
     #endif
