@@ -159,9 +159,13 @@ enum Load {
     private static func used() -> (cpu: Double, joules: Double) {
         var u = rusage(); getrusage(RUSAGE_SELF, &u)
         func s(_ t: timeval) -> Double { Double(t.tv_sec) + Double(t.tv_usec) / 1e6 }
+        #if arch(arm64)
         var info = task_power_info_v2(), n = mach_msg_type_number_t(MemoryLayout<task_power_info_v2>.size / MemoryLayout<natural_t>.size)
         let ok = withUnsafeMutablePointer(to: &info) { $0.withMemoryRebound(to: integer_t.self, capacity: Int(n)) { task_info(mach_task_self_, task_flavor_t(TASK_POWER_INFO_V2), $0, &n) } }
         return (s(u.ru_utime) + s(u.ru_stime), ok == KERN_SUCCESS ? Double(info.task_energy) / 1e9 : 0)
+        #else
+        return (s(u.ru_utime) + s(u.ru_stime), 0)          // a Simulator on an Intel Mac does not count it
+        #endif
     }
 
     /// Milliseconds since the phone started this app.

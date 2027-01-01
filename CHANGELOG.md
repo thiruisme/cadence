@@ -59,6 +59,7 @@
 - A file with an empty stretch of sound could close the app.
 - Seeking just as the song changed could be ignored.
 - CarPlay lists were rebuilt again and again. CarPlay is only on in Simulator builds.
+- The project could not be built for the Simulator on a Mac with an Intel processor.
 
 ## 1.2 (30 December 2026)
 

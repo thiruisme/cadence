@@ -14,7 +14,7 @@ final class Smart {
     static let shared = Smart()
     /// All the songs the app shows and what it knows of their plays, the oldest first. `Play.song` is a place in `songs`.
     struct Past: Sendable {
-        struct Song: Sendable { var url: URL?, album: String, artist: String, loved = false, added = 0.0 }          // no address: it is on the device anyway
+        struct Song: Sendable { var url: URL?; var album: String, artist: String, loved = false, added = 0.0 }          // no address: it is on the device anyway
         var songs: [Song], plays: [Habits.Play]
     }
     /// Given by the app.

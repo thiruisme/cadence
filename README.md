@@ -210,7 +210,7 @@ Tamil and Japanese titles can be typed in Latin letters: `mazhai` finds மழ�
 - Four colour styles and six ways of picking colours
 - Play counts
 - Settings in short pages
-- 10 fixes
+- 11 fixes
 
 </details>
 
