@@ -26,15 +26,23 @@ struct Account: Codable, Sendable, Identifiable, Equatable {
     var userID = "", serverID = ""       // where the server has such a thing
     var addresses: [URL]                 // the first that answers is used: at home one, elsewhere another
     var trusted: Data? = nil             // the certificate that was accepted by hand (SHA-256), where nobody vouches for it
+    var marks: [Mark] = []               // by these it is known again, where it has no id
+    var known: [String] = []             // the networks it was said to be ours in, for one that has neither
     var kindName: String { Services.of(kind)?.kind.name ?? kind }
 }
+/// Something only this server can give, and gives to anyone who asks in the right way: a picture, and what it looks like (SHA-256).
+struct Mark: Codable, Sendable, Equatable { var path: String, size: String, print: Data }
+/// Whether the server at an address is the one someone has signed in to, as far as it can show that without being told anything.
+enum Same: Sendable, Equatable { case ours(fresh: Bool), unsure, other }          // fresh: what it is known by needs no renewing
+
 extension Account {
     /// What an older version did not write is no reason to lose the server.
     init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
         self.init(id: try c.decode(String.self, forKey: .id), kind: try c.decode(String.self, forKey: .kind), server: try c.decodeIfPresent(String.self, forKey: .server) ?? "",
                   user: try c.decodeIfPresent(String.self, forKey: .user) ?? "", userID: try c.decodeIfPresent(String.self, forKey: .userID) ?? "", serverID: try c.decodeIfPresent(String.self, forKey: .serverID) ?? "",
-                  addresses: try c.decode([URL].self, forKey: .addresses), trusted: try c.decodeIfPresent(Data.self, forKey: .trusted))
+                  addresses: try c.decode([URL].self, forKey: .addresses), trusted: try c.decodeIfPresent(Data.self, forKey: .trusted),
+                  marks: try c.decodeIfPresent([Mark].self, forKey: .marks) ?? [], known: try c.decodeIfPresent([String].self, forKey: .known) ?? [])
         if addresses.isEmpty { throw DecodingError.dataCorruptedError(forKey: .addresses, in: c, debugDescription: "none") }
     }
 }
@@ -111,13 +119,17 @@ struct Found: Sendable, Equatable, Identifiable {
 /// Signing in without a password: a number is shown here, and typed in where one is signed in already.
 struct Ticket: Sendable, Equatable { var code: String, secret: String }
 
-/// The bytes of a song, and how they come. `straight`: from the beginning only, because the server makes them as it goes.
-struct SoundRequest: Sendable { var request: URLRequest, straight = false }
+/// The bytes of a song, and how they come. `straight`: from the beginning only, because the server makes them as it goes. `free`: it gives them without our key as well.
+struct SoundRequest: Sendable { var request: URLRequest, straight = false, free = false }
 
 protocol MusicService: Sendable {
     static var kind: ServiceKind { get }
     /// Is it one of ours? Nil: something else answers there. Throws if nothing does.
     static func meet(_ wire: Wire) async throws -> Found?
+    /// Is this the server of that account? Found out without anything that opens it. Throws if nobody answers.
+    static func same(_ wire: Wire, _ account: Account) async throws -> Same
+    /// What it can be known by again, for a kind that has no id. Nil: it cannot be asked now.
+    func marks(_ songs: [RemoteSong]) async -> [Mark]?
     /// Throws `refused` if the name or the password is wrong. The id of the account is given later.
     static func enter(_ found: Found, user: String, password: String) async throws -> (Account, Secret)
     static func ticket(_ found: Found) async -> Ticket?
@@ -142,6 +154,17 @@ protocol MusicService: Sendable {
     func leave() async
 }
 extension MusicService {
+    static func same(_ wire: Wire, _ a: Account) async throws -> Same {
+        guard let f = try await there(wire) else { return .other }
+        // One that sends us on to the right one is not the right one.
+        guard a.serverID.isEmpty || f.serverID == a.serverID else { return .other }
+        return a.serverID.isEmpty || !Wire.same(f.url, wire.base) ? .unsure : .ours(fresh: true)
+    }
+    /// As `meet`, where something else that answers is no error.
+    static func there(_ wire: Wire) async throws -> Found? {
+        do { return try await meet(wire) } catch let e as StreamError { switch e { case .gone, .refused, .odd: return nil; case .answer(let c) where c < 500 && !e.passing: return nil; default: throw e } }
+    }
+    func marks(_ songs: [RemoteSong]) async -> [Mark]? { [] }
     static func ticket(_ found: Found) async -> Ticket? { nil }
     static func enter(_ found: Found, _ ticket: Ticket) async throws -> (Account, Secret)? { nil }
     func heard() async throws -> [RemoteHeard] { [] }

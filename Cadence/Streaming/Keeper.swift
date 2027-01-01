@@ -6,7 +6,7 @@ import os
 final class Keeper: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
     static let shared = Keeper()
     struct Job: Hashable, Sendable { var account: String, song: String }
-    private struct State { var waiting: [Job] = [], easy: Set<Job> = [], going: Set<Job> = [], tries: [Job: Int] = [:], mobile = false, quality = Quality.original, known = false, onEnd: (@Sendable () -> Void)?, news: (@Sendable (Job, Bool) -> Void)? }
+    private struct State { var waiting: [Job] = [], easy: Set<Job> = [], going: Set<Job> = [], tries: [Job: Int] = [:], keyed: Set<String> = [], mobile = false, quality = Quality.original, known = false, onEnd: (@Sendable () -> Void)?, news: (@Sendable (Job, Bool) -> Void)? }
     private let state = OSAllocatedUnfairLock(initialState: State())
     private static let most = 12
     private var session: URLSession!
@@ -60,26 +60,33 @@ final class Keeper: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
     func onEnd(_ f: @escaping @Sendable () -> Void) { state.withLock { $0.onEnd = f } }
 
     private func feed() {
+        // Only from servers that are known to be ours at this moment; the others are looked at, and then this is called again.
+        var clear: [String: Bool] = [:]
+        for a in state.withLock({ s in Set(s.waiting.map(\.account)) }) { clear[a] = StreamDesk.shared.service(a)?.wire.isClear ?? true }
+        let doubtful = clear.filter { !$0.value }.keys
         while true {
-            let next = state.withLock { s -> (Job, Quality, Bool)? in
-                guard s.known, s.going.count < Self.most, !s.waiting.isEmpty else { return nil }
-                let j = s.waiting.removeFirst(); s.going.insert(j)
+            let next = state.withLock { [clear] s -> (Job, Quality, Bool)? in
+                guard s.known, s.going.count < Self.most, let i = s.waiting.firstIndex(where: { clear[$0.account] == true }) else { return nil }
+                let j = s.waiting.remove(at: i); s.going.insert(j)
                 return (j, s.quality, s.mobile && !s.easy.contains(j))
             }
-            guard let (j, want, mobile) = next else { return }
+            guard let (j, want, mobile) = next else { break }
             let desk = StreamDesk.shared
             if let w = desk.store.whole(j.account, j.song), w.quality == .original || w.quality.rawValue >= want.rawValue && want != .original {          // it was heard lately and is here
                 desk.store.keep(j.account, j.song, true); end(j, true); continue
             }
             guard let s = desk.service(j.account), let song = desk.song(j.account, j.song) else { end(j, false); continue }
             let q = Self.quality(song, want, odd: desk.isOdd(j.account, j.song))
-            var r = s.sound(song, q).request
+            // The system follows a server that sends us elsewhere without asking us, and our key would go along. So it stays here, where the song comes without it.
+            let sound = s.sound(song, q); var r = sound.request
+            if sound.free, !state.withLock({ $0.keyed.contains(j.account) }) { r.setValue(nil, forHTTPHeaderField: "Authorization") }
             r.allowsCellularAccess = mobile; r.allowsExpensiveNetworkAccess = mobile; r.allowsConstrainedNetworkAccess = mobile
             let t = session.downloadTask(with: r)
             t.taskDescription = [j.account, j.song, "\(q.rawValue)"].joined(separator: "\u{1f}")
             t.priority = 0.2                                                // what is being listened to comes first
             t.resume()
         }
+        for a in doubtful { StreamDesk.shared.service(a)?.wire.ask() }
     }
     func urlSession(_ s: URLSession, task t: URLSessionTask, willPerformHTTPRedirection r: HTTPURLResponse, newRequest n: URLRequest, completionHandler done: @escaping (URLRequest?) -> Void) {
         done(Wire.onward(t.originalRequest, n, (t.originalRequest?.allHTTPHeaderFields ?? [:]).filter { $0.key.lowercased() == "authorization" }))
@@ -87,7 +94,9 @@ final class Keeper: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
     private func end(_ j: Job, _ ok: Bool) { let n = state.withLock { s in s.going.remove(j); if ok { s.tries[j] = nil }; return s.news }; n?(j, ok) }
 
     func urlSession(_ s: URLSession, downloadTask t: URLSessionDownloadTask, didFinishDownloadingTo f: URL) {
-        guard let (j, q) = t.taskDescription.flatMap(Self.job), let r = t.response as? HTTPURLResponse, r.statusCode == 200 else { return }
+        guard let (j, q) = t.taskDescription.flatMap(Self.job), let r = t.response as? HTTPURLResponse else { return }
+        if r.statusCode == 401 { state.withLock { _ = $0.keyed.insert(j.account) } }          // this one wants the key for its songs as well
+        guard r.statusCode == 200 else { return }
         let size = (try? f.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
         guard size > 0, r.expectedContentLength <= 0 || Int64(size) >= r.expectedContentLength, let h = try? FileHandle(forReadingFrom: f) else { return }
         let kind = Kinds.of([UInt8]((try? h.read(upToCount: 64)) ?? Data())); try? h.close()

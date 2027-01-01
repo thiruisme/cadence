@@ -11,7 +11,8 @@ final class Wire: NSObject, URLSessionDataDelegate, @unchecked Sendable {
         func bytes(_ d: Data)
         func over(_ e: StreamError?)
     }
-    private struct State { var base: URL, trusted: Data? = nil, takers: [Int: Taker] = [:], strange: [Int: StreamError] = [:], odd: StreamError? = nil, pages: [Int: Data] = [:], closed = false }
+    private struct State { var base: URL, trusted: Data? = nil, takers: [Int: Taker] = [:], strange: [Int: StreamError] = [:], odd: StreamError? = nil, pages: [Int: Data] = [:], closed = false
+        var door = Door.open, heard: ContinuousClock.Instant?, shut = ContinuousClock.now, held: [@Sendable (Bool) -> Void] = [], knock: (@Sendable () -> Void)? }
     private let state: OSAllocatedUnfairLock<State>
     private let header: [String: String]
     private var session: URLSession!
@@ -30,13 +31,61 @@ final class Wire: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     /// No more of it. The session holds on to its delegate until it is told this.
     /// Whoever is just about to ask still finds a session: to make a task in one that is gone ends the app.
     func close() {
-        state.withLock { $0.closed = true }
+        let held = state.withLock { s in s.closed = true; defer { s.held = [] }; return s.held }
+        for h in held { h(false) }
         session.getAllTasks { for t in $0 { t.cancel() } }
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 3) { [session] in session?.invalidateAndCancel() }
     }
     private var closed: Bool { state.withLock { $0.closed } }
 
     var base: URL { get { state.withLock { $0.base } } set { state.withLock { $0.base = newValue } } }
+
+    // ---------- Whether anything may go out ----------
+
+    /// Over a line that is not encrypted the same numbers belong to somebody else in another network, and what opens the server would go to them.
+    /// So nothing goes out there before the server has shown that it is ours (`Streams.choose`): what is asked meanwhile waits, and goes out or never does.
+    enum Door: Sendable { case open, checking, shut }
+    /// How long a server that says nothing counts as the same one. A device that slept may have woken up somewhere else.
+    private static let trust = Duration.seconds(60)
+    /// Whoever can find out is asked through this. Without it, as where one is just signing in, there is nothing to wait for.
+    func guarded(_ f: @escaping @Sendable () -> Void) { state.withLock { $0.knock = f; $0.heard = nil } }
+    var isShut: Bool { state.withLock { $0.door == .shut && $0.base.scheme != "https" } }
+    /// It is known to be ours at this moment.
+    var isClear: Bool { state.withLock { Self.clear($0) } }
+    private static func clear(_ s: State) -> Bool { s.base.scheme == "https" || s.knock == nil || s.door == .open && s.heard.map { ContinuousClock.now - $0 < trust } == true }
+    /// It is no longer certain: the next thing that is asked waits until it is.
+    func doubt() { state.withLock { $0.heard = nil } }
+    /// Have it looked at whether it is ours, without anything to ask it yet.
+    func ask() {
+        let knock = state.withLock { s -> (@Sendable () -> Void)? in guard !s.closed, !Self.clear(s), s.door == .open else { return nil }; s.door = .checking; return s.knock }
+        knock?()
+    }
+    /// Nothing more goes out until `settle`, and what was under way is called back.
+    func hold() async {
+        guard state.withLock({ s in guard s.base.scheme != "https", s.knock != nil else { return false }; s.door = .checking; return true }) else { return }
+        for t in await session.allTasks where t.state == .running { t.cancel() }
+    }
+    func settle(_ ours: Bool, at u: URL? = nil) {
+        let held = state.withLock { s in if let u { s.base = u }; s.door = ours ? .open : .shut; s.heard = ours ? .now : nil; s.shut = .now; defer { s.held = [] }; return s.held }
+        for h in held { h(ours) }
+    }
+    /// `go`: with true at once or after a while, if this may go out. One that was meant for another address than the one we have now may not.
+    private func pass(_ r: URLRequest, _ go: @escaping @Sendable (Bool) -> Void) {
+        let (now, knock) = state.withLock { s -> (Bool?, (@Sendable () -> Void)?) in
+            if s.closed { return (false, nil) }
+            if Self.clear(s) { return (s.knock == nil || r.url.map { Self.same($0, s.base) } == true, nil) }
+            if s.door == .shut, ContinuousClock.now - s.shut < .seconds(1) { return (false, nil) }          // after that it may be back: somebody wants something, so it is looked for
+            s.held.append { [weak self] ok in go(ok && self.map { w in r.url.map { Self.same($0, w.base) } == true } == true) }
+            guard s.door != .checking else { return (nil, nil) }
+            s.door = .checking; return (nil, s.knock)
+        }
+        if let now { go(now) }
+        knock?()
+    }
+    /// The same door of the same house.
+    static func same(_ a: URL, _ b: URL) -> Bool { a.scheme == b.scheme && a.host()?.lowercased() == b.host()?.lowercased() && door(a) == door(b) }
+    private static func door(_ u: URL) -> Int { u.port ?? (u.scheme == "https" ? 443 : 80) }
+    private func spoke() { state.withLock { if $0.heard != nil { $0.heard = .now } } }
 
     // ---------- Asking ----------
 
@@ -55,10 +104,11 @@ final class Wire: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     }
 
     @discardableResult func data(_ r: URLRequest) async throws -> (Data, HTTPURLResponse) {
-        guard !closed else { throw StreamError.unreachable }
+        guard await withCheckedContinuation({ c in pass(r) { c.resume(returning: $0) } }) else { throw StreamError.unreachable }
         do {
             let (d, a) = try await session.data(for: r)
             guard let a = a as? HTTPURLResponse else { throw StreamError.odd }
+            spoke()
             if let e = Self.wrong(a.statusCode) { throw e }
             return (d, a)
         } catch let e as StreamError { throw e } catch {
@@ -91,7 +141,12 @@ final class Wire: NSObject, URLSessionDataDelegate, @unchecked Sendable {
         t.priority = priority
         guard !closed else { t.cancel(); DispatchQueue.global().async { taker.over(.unreachable) }; return t }
         state.withLock { $0.takers[t.taskIdentifier] = taker }
-        t.resume()
+        pass(r) { [weak self] ok in
+            if ok { t.resume(); return }
+            let k = self?.state.withLock { $0.takers.removeValue(forKey: t.taskIdentifier) }
+            t.cancel()
+            if let k { DispatchQueue.global().async { k.over(.unreachable) } }          // never at once: whoever asks holds on to things until this returns
+        }
         return t
     }
     private func taker(_ t: URLSessionTask) -> Taker? { state.withLock { $0.takers[t.taskIdentifier] } }
@@ -105,7 +160,7 @@ final class Wire: NSObject, URLSessionDataDelegate, @unchecked Sendable {
         done(k.answer(a) ? .allow : .cancel)
     }
     func urlSession(_ s: URLSession, dataTask t: URLSessionDataTask, didReceive d: Data) {
-        let page = state.withLock { s in guard s.pages[t.taskIdentifier] != nil else { return false }; if s.pages[t.taskIdentifier]!.count < 65_536 { s.pages[t.taskIdentifier]!.append(d) }; return true }
+        let page = state.withLock { s in if s.heard != nil { s.heard = .now }; guard s.pages[t.taskIdentifier] != nil else { return false }; if s.pages[t.taskIdentifier]!.count < 65_536 { s.pages[t.taskIdentifier]!.append(d) }; return true }
         if !page { taker(t)?.bytes(d) }
     }
     /// What such a page means. One that is none of the server's own comes from something in between, a hotel's sign-in for one: then there is no way to it now.
@@ -140,7 +195,6 @@ final class Wire: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     /// Nil: it is not followed. What opens the server, and what is in the body, goes to the same door only, or to the locked one of the same host.
     static func onward(_ was: URLRequest?, _ n: URLRequest, _ header: [String: String]) -> URLRequest? {
         guard let from = was?.url, let to = n.url, !(from.scheme == "https" && to.scheme != "https") else { return nil }
-        func door(_ u: URL) -> Int { u.port ?? (u.scheme == "https" ? 443 : 80) }
         let same = from.host()?.lowercased() == to.host()?.lowercased() && (from.scheme == to.scheme ? door(from) == door(to) : to.scheme == "https")
         guard same || n.httpBody == nil && n.httpBodyStream == nil else { return nil }
         var n = n

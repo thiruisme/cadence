@@ -148,6 +148,7 @@ struct SettingsPage: View {
         case .away: "Not reachable"
         case .refused: "Signed out"
         case .strange: "New certificate"
+        case .unsure: "Is it yours?"
         }
     }
     /// One of several, one step at a time.

@@ -5,7 +5,7 @@
     check.sh up              start the two test servers and the bad lines in front of them
     check.sh build           compile
     check.sh alone habits    what needs no server
-    check.sh jumps asks reads smaller rough app
+    check.sh jumps asks reads smaller rough app doors
     check.sh down            stop everything again
 
 `ONLY=jellyfin` limits the parts that need a server to one kind of server. `T=` sets the time limit of a part in seconds.
@@ -20,6 +20,7 @@
 | smaller | songs made smaller by the server |
 | rough | a line that breaks off, dies and comes back, or is slow |
 | app | signing in, favourites without a line, songs kept on the device, signing out |
+| doors | somebody else at the server's address in another network: nothing that opens the server is sent there |
 
 The servers are two containers, `cadence-jellyfin` on port 18096 and `cadence-navidrome` on port 14533, with the music that `make.py` makes. `setup.py` makes the account in them. The files are kept in `~/Library/Caches/cadence-checks`, or where `CADENCE_CHECKS` points.
 

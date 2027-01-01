@@ -84,7 +84,9 @@ final class SongStore: Sendable {
         try? FileManager.default.removeItem(at: to)
         do { try FileManager.default.moveItem(at: part, to: to) } catch { log.error("song store: \(error.localizedDescription)"); return nil }
         let size = (try? to.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init) ?? 0
-        let old = state.withLock { s in let o = s.whole[n]; s.whole[n] = Entry(url: to, size: size, used: Date.now.timeIntervalSince1970, kept: kept || o?.kept == true && o?.url == to); return o }
+        let old = state.withLock { s -> Entry? in let o = s.whole[n]; if !kept, let o, o.kept, o.url != to { return o }; s.whole[n] = Entry(url: to, size: size, used: Date.now.timeIntervalSince1970, kept: kept || o?.kept == true && o?.url == to); return o }
+        // It was heard and fetched to stay at the same time, and the one that stays was first: that one counts.
+        if !kept, let old, old.kept, old.url != to { try? FileManager.default.removeItem(at: to); return old.url }
         if let old, old.url != to { try? FileManager.default.removeItem(at: old.url) }
         return to
     }

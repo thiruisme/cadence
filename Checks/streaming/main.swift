@@ -78,6 +78,8 @@ if what == "alone" {
     for i in 0..<10 { put(.init(account: "a", song: "s\(i)"), 1000); await rest(0.005) }
     put(.init(account: "a", song: "k"), 5000); store.keep("a", "k", true); store.used(.init(account: "a", song: "s0")); store.hold(.init(account: "a", song: "s1"), true)
     store.shrink(to: 3200); check(store.has("a", "s0") && store.has("a", "s1") && store.has("a", "s9") && !store.has("a", "s2") && !store.has("a", "s8") && store.isKept("a", "k") && store.room == (5000, 3000), "makes room: the last heard, the one in use and the kept ones stay \(store.room)")
+    // One kept while it is heard: the copy to listen to is there last, and the kept one stays.
+    put(.init(account: "a", song: "both"), 700, kept: true); put(.init(account: "a", song: "both"), 700); check(store.isKept("a", "both") && store.whole("a", "both").map { $0.url.path.hasPrefix(store.lasting.path) && FileManager.default.fileExists(atPath: $0.url.path) } == true, "kept and heard at the same time: the kept one stays"); store.drop(.init(account: "a", song: "both"))
     do {          // the same songs in several places
         func e(_ t: String, _ n: Int, _ al: String = "Blue Hour", _ ar: String = "The Tides", _ s: Double = 200, _ w: Int = 0) -> Twins.Entry { .init(title: t, artist: ar, albumArtist: ar, album: al, track: n, disc: 1, duration: s, worth: w) }
         typealias P = Twins.Place
@@ -278,4 +280,53 @@ if what == "app" { for h in hosts where env["ONLY"].map({ $0 == h.name }) ?? tru
     check(s.servers.isEmpty && left.isEmpty && Accounts.secret(id) == nil && Accounts.read()?.isEmpty == true, "signed out: nothing is left \(left.map(\.lastPathComponent))")
 }
 extension MusicService { func lovedNow() async -> [String] { do { return try await catalogue(nil) { _ in }.loved } catch { check(false, "the server does not answer: \(error)"); return [] } } }
+/// Another network, where somebody else has the server's address.
+if what == "doors" { for h in hosts where env["ONLY"].map({ $0 == h.name }) ?? true { await doors(h) }; finish() }
+@MainActor func doors(_ h: Host) async {
+    print("somebody else at its address:", h.name); let s = Streams.shared; s.start([]); let named = !h.account.serverID.isEmpty
+    line(h.bad, "clear=1&rate=0&cut=0&lag=0&fake=0&need=0&down=0"); let here = URL(string: "http://127.0.0.1:\(h.bad)")!
+    do { let f = try await Finder.ask(here); try await s.enter(f, user: login.user, password: login.password) } catch { return check(false, "sign in: \(error)") }
+    guard let v = s.servers.last, let wire = desk.service(v.id)?.wire, let key = Accounts.secret(v.id) else { return check(false, "no server") }
+    await until(10) { v.songs == 34 && v.mood == .fine }; check(v.mood == .fine, "signed in, and not asked about: \(v.mood)")
+    if !named { await until(10) { v.account.marks.count == 3 }; check(v.account.marks.count == 3 && Set(v.account.marks.map(\.print)).count == 3, "three covers to know it by") }
+    check(Accounts.read()?.first?.marks == v.account.marks, "written down")
+    // What is asked at any moment: what there is, a song, a cover, a heart, a song to keep.
+    func all(_ k: Int) { s.refresh(v, now: true); desk.plan([StreamDesk.url(v.id, h.all.songs[k].id)]); let w = h.all.songs[k + 1]; Task { _ = await StreamCovers.shared.data(v.id, w.cover, px: 300) }; s.did(.love(w.id, true), v.id); s.keep([(v.id, h.all.songs[k + 2].id)], true) }
+    func secrets(_ l: [String]) -> [String] { l.filter { x in [key.token, key.salt, login.password, login.user].contains { !$0.isEmpty && x.contains($0) } } }
+    // The same numbers in another network.
+    line(h.bad, "clear=1&fake=1"); wire.doubt(); all(10); await rest(2.5); var l = line(h.bad, "clear=1")
+    check(!l.isEmpty && l.allSatisfy { $0.hasPrefix("FAKE") } && secrets(l).isEmpty, "\(l.count) questions to somebody else, \(secrets(l).count) with what opens the server"); for x in secrets(l).prefix(3) { print("       ", x.prefix(90)) }
+    check(named ? v.mood == .away : v.mood == .unsure(here), "not taken for ours: \(v.mood)"); check(!desk.reaches(StreamDesk.url(v.id, h.all.songs[10].id)), "its songs are out of reach")
+    s.refresh(); s.look(); s.refresh(v, now: true); all(13); await rest(3.5); l = line(h.bad, "clear=1"); check(secrets(l).isEmpty, "nor later: \(l.count) questions")
+    // Home again.
+    line(h.bad, "clear=1&fake=0"); var c = ContinuousClock.now; s.refresh(v, now: true); await until(8) { v.mood == .fine }; check(v.mood == .fine, "home again: \(v.mood), \(ContinuousClock.now - c)")
+    await until(15) { desk.store.whole(v.id, h.all.songs[13].id) != nil && desk.store.isKept(v.id, h.all.songs[12].id) && desk.store.isKept(v.id, h.all.songs[15].id) }; check(desk.store.whole(v.id, h.all.songs[13].id) != nil && desk.store.isKept(v.id, h.all.songs[12].id) && desk.store.isKept(v.id, h.all.songs[15].id), "what was asked for has come")
+    await rest(1); l = line(h.bad, "clear=1"); var direct = v.account; direct.addresses = h.account.addresses; let eye = Services.of(h.name)!.init(direct, key); let on = await eye.lovedNow(); check(on.contains(h.all.songs[11].id) && on.contains(h.all.songs[14].id), "the hearts as well")
+    for k in [11, 14] { s.did(.love(h.all.songs[k].id, false), v.id) }; await rest(1)
+    // In the middle of a song, which then goes on where it was.
+    line(h.bad, "rate=150"); let u = StreamDesk.url(v.id, h.all.songs[20].id); desk.plan([u]); let f = desk.file(u); await until(8) { (f?.share ?? 0) > 0.1 }; let had = f?.share ?? 0
+    line(h.bad, "clear=1&fake=1"); wire.doubt(); s.refresh(v, now: true); await rest(2); l = line(h.bad, "clear=1"); check(secrets(l).isEmpty && f?.isWhole == false, "in the middle of a song: \(l.count) questions, none with what opens it")
+    line(h.bad, "clear=1&fake=0&rate=0"); s.refresh(v, now: true); await until(15) { f?.isWhole == true }; l = line(h.bad, "clear=1"); check(same(desk.store.whole(v.id, h.all.songs[20].id)?.url, original(h.all.songs[20])) && l.contains { $0.contains("bytes=") && !$0.contains("bytes=0-") }, "it goes on from \(Int(had * 100)) %, and is right"); desk.plan([])
+    // While a song to keep is on its way: that one is called back, and comes when it can.
+    line(h.bad, "rate=150"); let late = h.all.songs[29].id; s.keep([(v.id, late)], true); await until(5) { line(h.bad, "x=0").contains { $0.contains(late) } }
+    line(h.bad, "clear=1&fake=1"); wire.doubt(); s.refresh(v, now: true); await rest(4); l = line(h.bad, "clear=1"); check(secrets(l).isEmpty && !desk.store.isKept(v.id, late) && s.toCome == 1, "while one to keep is coming: \(l.count) questions, \(s.toCome) to come")
+    line(h.bad, "clear=1&fake=0&rate=0"); s.refresh(v, now: true); await until(12) { desk.store.isKept(v.id, late) }; check(desk.store.isKept(v.id, late) && same(desk.store.whole(v.id, late)?.url, original(h.all.songs[29])), "and comes when it can"); line(h.bad, "clear=1")
+    // What a quiet minute costs, and that nobody is asked twice at once.
+    wire.doubt(); c = .now; await withTaskGroup(of: Void.self) { g in for k in 21..<27 { let x = h.all.songs[k].cover; g.addTask { _ = await StreamCovers.shared.data(v.id, x, px: 300) } } }; l = line(h.bad, "clear=1"); let asked = l.filter { $0.contains("/share/img/") || $0.contains("/Info/Public") }.count; check(asked <= 2, "after a quiet minute: asked who it is \(asked) times, \(ContinuousClock.now - c) with six covers")
+    if !named {
+        // The listener says that it is theirs.
+        let marks = v.account.marks; line(h.bad, "fake=1"); wire.doubt(); s.refresh(v, now: true); await until(6) { v.mood == .unsure(here) }; line(h.bad, "clear=1"); s.vouch(v); await rest(1); l = line(h.bad, "clear=1"); check(!secrets(l).isEmpty && !v.mood.isUnsure, "the listener says it is theirs: then it is asked")
+        // Its covers are other ones now.
+        line(h.bad, "fake=0"); v.forget(marks: marks.map { Mark(path: $0.path, size: $0.size, print: Data([1])) }); wire.doubt(); s.refresh(v, now: true); await until(6) { v.mood == .fine && v.account.marks == marks }; check(v.mood == .fine && v.account.marks == marks, "new covers, where it was vouched for: learnt again")
+        let old = v.account; let one = try? await Streams.same(old, here), two = try? await Streams.same(old, URL(string: "http://127.0.0.1:\(places[h.name]!.straight)")!); check(one == .ours(fresh: true) && two == one, "known at another address")
+        var bare = old; bare.marks = []; check((try? await Streams.same(bare, here)) == .unsure, "one without covers has to be asked about")
+    }
+    check((try? await Streams.same(v.account, URL(string: "http://127.0.0.1:\(h.name == "jellyfin" ? 14533 : 18096)")!)) == .other, "another kind of server is another server")
+    // Songs to keep come without the key, unless the server wants it.
+    if h.name == "jellyfin" {
+        line(h.bad, "clear=1"); s.keep([(v.id, h.all.songs[27].id)], true); await until(10) { desk.store.isKept(v.id, h.all.songs[27].id) }; l = line(h.bad, "clear=1").filter { $0.contains("/Audio/") }; check(desk.store.isKept(v.id, h.all.songs[27].id) && !l.isEmpty && !l.contains { $0.contains("KEY") }, "a song to keep comes without the key")
+        line(h.bad, "need=1"); s.keep([(v.id, h.all.songs[28].id)], true); await until(15) { desk.store.isKept(v.id, h.all.songs[28].id) }; l = line(h.bad, "clear=1&need=0").filter { $0.contains("/Audio/") }; check(desk.store.isKept(v.id, h.all.songs[28].id) && l.last?.contains("KEY") == true, "and with it where the server wants it: \(l.count) questions")
+    }
+    s.leave(v); await rest(1.5); check(s.servers.isEmpty, "signed out")
+}
 print("no such part:", what); exit(2)

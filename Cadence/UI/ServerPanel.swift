@@ -26,6 +26,7 @@ struct ServerEntry: View {
     @State private var found: Found?
     @State private var near: [Found] = []
     @State private var doubt: (certificate: Data, address: String)?
+    @State private var unsure: Found?                       // it does not show that it is the server it is to be another address of
     @State private var user = ""
     @State private var password = ""
     @State private var ticket: Ticket?
@@ -37,6 +38,7 @@ struct ServerEntry: View {
     private var title: String {
         if let trouble { return trouble }
         if doubt != nil { return "Unknown certificate" }
+        if unsure != nil { return "Is it yours?" }
         if let found { return busy ? "Signing in" : found.name }
         return busy ? "Looking" : to == nil ? "Music server" : "Another address"
     }
@@ -54,11 +56,12 @@ struct ServerEntry: View {
             .padding(16).frame(maxWidth: .infinity).frame(height: min(168, max(84, high - 280)))
             .background(top.color)
             .accessibilityElement(children: .combine).accessibilityLabel(title).accessibilityAddTraits(.isHeader)
-            if let doubt { question(p, doubt) } else if found != nil { person(p) } else { place(p) }
+            if let doubt { question(p, doubt) } else if let unsure { question(p, unsure) } else if found != nil { person(p) } else { place(p) }
         }
         .allowsHitTesting(!busy)
         .animation(.snappy(duration: 0.18), value: found)
         .animation(.snappy(duration: 0.18), value: doubt?.certificate)
+        .animation(.snappy(duration: 0.18), value: unsure)
         .onAppear { if let again { found = again; user = to?.account.user ?? "" } }
         .onChange(of: address) { trouble = nil }
         .onChange(of: password) { trouble = nil }
@@ -110,9 +113,22 @@ struct ServerEntry: View {
         doubt = nil; trouble = nil
         guard let to, again == nil else { found = f; return }
         // The same server by another way, and no other: it is about to be given this one's key.
-        guard f.kind == to.account.kind, f.serverID == to.account.serverID || to.account.serverID.isEmpty else { trouble = "Another server"; Haptics.shared.play(.edge); return }
+        guard f.kind == to.account.kind else { trouble = "Another server"; Haptics.shared.play(.edge); return }
+        typing = nil
+        Task {
+            busy = true; defer { busy = false }
+            do {
+                switch try await Streams.same(to.account, f.url, trusted: f.trusted) {
+                case .ours: use(f, to)
+                case .unsure: unsure = f
+                case .other: trouble = "Another server"; Haptics.shared.play(.edge)
+                }
+            } catch { trouble = words(error); Haptics.shared.play(.edge) }
+        }
+    }
+    private func use(_ f: Found, _ to: Server, sure: Bool = false) {
         if let c = f.trusted { all.trust(to, c) }
-        all.set(to, addresses: [f.url] + to.account.addresses.filter { $0 != f.url })
+        all.set(to, addresses: [f.url] + to.account.addresses.filter { $0 != f.url }, sure: sure)
         Haptics.shared.play(.land); panels.show(.server(to.id))
     }
 
@@ -129,6 +145,14 @@ struct ServerEntry: View {
         HStack(spacing: 0) {
             Slab(title: "Trust", symbol: "checkmark", ground: p.poster[3], type: p.over(p.poster[3]), foot: foot) { doubt = nil; look(d.address, d.certificate) }
             Slab(title: "Cancel", symbol: "xmark", ground: p.poster[1], type: p.over(p.poster[1]), foot: foot) { doubt = nil }
+        }
+    }
+
+    @ViewBuilder private func question(_ p: Palette, _ f: Found) -> some View {
+        Unproved(url: f.url, kind: f.kindName)
+        HStack(spacing: 0) {
+            Slab(title: "It is mine", symbol: "checkmark", ground: p.poster[3], type: p.over(p.poster[3]), foot: foot) { unsure = nil; if let to { use(f, to, sure: true) } }
+            Slab(title: "Cancel", symbol: "xmark", ground: p.poster[1], type: p.over(p.poster[1]), foot: foot) { unsure = nil }
         }
     }
 
@@ -184,6 +208,21 @@ struct ServerEntry: View {
     }
 }
 
+/// Why there is a question about an address at all.
+private struct Unproved: View {
+    let url: URL, kind: String
+    var body: some View {
+        let p = AppModel.shared.chrome, ground = p.poster[4], type = p.over(ground).color
+        VStack(alignment: .leading, spacing: 8) {
+            Text(url.absoluteString).font(.note(14.5, .bold)).lineLimit(1).truncationMode(.middle)
+            Text("\(kind) answers here, but could not show that it is your server. " + (url.scheme == "https" ? "It would get your sign-in." : "The line is not encrypted, and it would get your sign-in.")).font(.note(14.5, .medium))
+        }
+        .foregroundStyle(type).fixedSize(horizontal: false, vertical: true)
+        .padding(16).frame(maxWidth: .infinity, alignment: .leading).background(ground.color)
+        .accessibilityElement(children: .combine)
+    }
+}
+
 /// One server: how it stands, and what can be done about it.
 struct ServerCard: View {
     let server: Server, foot: CGFloat, high: CGFloat
@@ -198,6 +237,7 @@ struct ServerCard: View {
         case .away: "Not reachable"
         case .refused: "Signed out by the server"
         case .strange: "Its certificate has changed"
+        case .unsure: "Is it yours?"
         }
     }
 
@@ -217,15 +257,17 @@ struct ServerCard: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(state.uppercased()).font(.tall(30)).monospacedDigit().contentTransition(.identity)
                     if case .strange(let c) = server.mood { Text(fingerprint(c)).font(.system(size: 13, weight: .medium, design: .monospaced)) }
-                    ForEach(a.addresses, id: \.self) { u in
+                    ForEach(server.mood.isUnsure ? [] : a.addresses, id: \.self) { u in          // then the one it is about stands below
                         Text(u.absoluteString).font(.note(14.5, u == a.addresses.first ? .bold : .medium)).opacity(u == a.addresses.first ? 1 : 0.7).lineLimit(1).truncationMode(.middle)
                     }
                 }
                 .foregroundStyle(type).padding(16).frame(maxWidth: .infinity, alignment: .leading).background(ground.color)
                 .accessibilityElement(children: .combine)
+                if case .unsure(let u) = server.mood { Unproved(url: u, kind: a.kindName) }
                 switch server.mood {
                 case .refused: Slab(title: "Sign in again", symbol: "person.fill", ground: p.poster[1], type: p.over(p.poster[1])) { panels.show(.serverAgain(server.id)) }
                 case .strange(let c): Slab(title: "Trust the new one", symbol: "checkmark", ground: p.poster[1], type: p.over(p.poster[1])) { all.trust(server, c); Haptics.shared.play(.land) }
+                case .unsure: Slab(title: "It is mine", symbol: "checkmark", ground: p.poster[1], type: p.over(p.poster[1])) { all.vouch(server); Haptics.shared.play(.land) }
                 default: Slab(title: "Check for new songs", symbol: "arrow.clockwise", ground: p.poster[1], type: p.over(p.poster[1])) { all.refresh(server, now: true); Haptics.shared.play(.tick) }
                 }
                 pair(p, foot, ("Add address", "plus", 3, { panels.show(.serverAddress(server.id)) }), ("Sign out", "xmark", 4, { withAnimation(.snappy(duration: 0.18)) { sure = true } }))

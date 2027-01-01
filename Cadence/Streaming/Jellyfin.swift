@@ -160,8 +160,8 @@ struct Jellyfin: MusicService {
     // ---------- One song ----------
 
     func sound(_ s: RemoteSong, _ q: Quality) -> SoundRequest {
-        q == .original ? SoundRequest(request: wire.request("/Audio/\(Wire.part(s.id))/stream", [("static", "true")]))
-            : SoundRequest(request: wire.request("/Audio/\(Wire.part(s.id))/stream.mp3", [("audioCodec", "mp3"), ("audioBitRate", "\(q.rawValue * 1000)"), ("maxAudioChannels", "2")]), straight: true)
+        q == .original ? SoundRequest(request: wire.request("/Audio/\(Wire.part(s.id))/stream", [("static", "true")]), free: true)
+            : SoundRequest(request: wire.request("/Audio/\(Wire.part(s.id))/stream.mp3", [("audioCodec", "mp3"), ("audioBitRate", "\(q.rawValue * 1000)"), ("maxAudioChannels", "2")]), straight: true, free: true)
     }
     func cover(_ c: String, px: Int) -> URLRequest? {
         let p = c.split(separator: "/", maxSplits: 1)

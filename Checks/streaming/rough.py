@@ -1,6 +1,9 @@
 # A bad line: rough.py <listen> <to> ; control through /_ctl?rate=KBps&cut=bytes&down=seconds&lag=ms
+# fake=1: somebody else is at this address, who says yes to everything and writes down all that is sent. need=1: songs only with a key.
 import asyncio,sys,time,urllib.parse
-L,T=int(sys.argv[1]),int(sys.argv[2]); c=dict(rate=0,cut=0,down=0.0,lag=0); log=[]
+L,T=int(sys.argv[1]),int(sys.argv[2]); c=dict(rate=0,cut=0,down=0.0,lag=0,fake=0,need=0); log=[]
+SAYS={'/System/Info/Public':b'{"ServerName":"Other","Version":"12.4","ProductName":"Jellyfin Server","Id":"0123456789abcdef0123456789abcdef"}'}
+YES=b'{"subsonic-response":{"status":"ok","version":"1.16.1","type":"navidrome","serverVersion":"0.66.0","openSubsonic":true}}'
 async def one(r,w):
     try:
         head=await r.readuntil(b'\r\n\r\n')
@@ -14,7 +17,15 @@ async def one(r,w):
         if time.time()<c['down']: return
         if c['lag']: await asyncio.sleep(c['lag']/1000)
         rng=[h.decode() for h in head.split(b'\r\n') if h.lower().startswith(b'range')]
-        log.append(line.split('?')[0]+' '+' '.join(rng))
+        keyed=any(h.lower().startswith(b'authorization') and b'Token=' in h for h in head.split(b'\r\n'))
+        if c['fake']:
+            n=next((int(h.split(b':')[1]) for h in head.split(b'\r\n') if h.lower().startswith(b'content-length')),0)
+            log.append('FAKE '+(head+(await r.readexactly(n) if n else b'')).decode(errors='replace').replace('\r\n',' | '))
+            p=line.split()[1].split('?')[0]; img='/img/' in p or 'getCoverArt' in p or '/Images/' in p
+            b=b'\xff\xd8\xff\xe0'+b'x'*3000 if img else SAYS.get(p,b'{}') if T==18096 else YES if p.startswith('/rest/') else b'{}'
+            w.write(b'HTTP/1.1 200 OK\r\nContent-Type: %s\r\nContent-Length: %d\r\nConnection: close\r\n\r\n'%(b'image/jpeg' if img else b'application/json',len(b))+b); await w.drain(); return
+        log.append(line.split('?')[0]+' '+' '.join(rng)+(' KEY' if keyed else ''))
+        if c['need'] and '/Audio/' in line and not keyed: w.write(b'HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n'); await w.drain(); return
         head=b'\r\n'.join(h for h in head.split(b'\r\n')[:-2] if not h.lower().startswith(b'connection'))+b'\r\nConnection: close\r\n\r\n'
         n=0
         for h in head.split(b'\r\n'):

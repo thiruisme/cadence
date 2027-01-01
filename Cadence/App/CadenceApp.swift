@@ -253,7 +253,7 @@ final class AppModel {
         if Trial.has("-car") { Task { await CarScene.trial() } }
         if Trial.has("-equaliser") { Panels.shared.show(.equaliser) }
         if Trial.has("-smart") { Task { try? await Task.sleep(for: .seconds(1)); log.info("REHEARSE smart \(Smart.shared.on) \(UserDefaults.standard.bool(forKey: "smartOn")) \(String(describing: Smart.shared.stock)) \(String(describing: Smart.shared.known))") } }
-        if Trial.has("-server") { Task { try? await Task.sleep(for: .seconds(1)); Panels.shared.show(Trial.has("-newserver") ? .serverNew : Streams.shared.servers.first.map { .server($0.id) } ?? .serverNew) } }
+        if Trial.has("-server") { Task { try? await Task.sleep(for: .seconds(1)); Panels.shared.show(Trial.has("-newserver") ? .serverNew : (Trial.has("-last") ? Streams.shared.servers.last : Streams.shared.servers.first).map { .server($0.id) } ?? .serverNew) } }
         if Trial.has("-crescendo") { Task { try? await Task.sleep(for: .seconds(3)); Player.shared.trialCrescendo() } }
         if Trial.has("-next") { Task { try? await Task.sleep(for: .seconds(5)); Player.shared.step(1) } }
         if Trial.has("-lyrics") { Task { try? await Task.sleep(for: .seconds(2)); Lyrics.shared.open = true } }
