@@ -12,6 +12,12 @@ enum Accounts {
         guard let d = try? Data(contentsOf: file) else { return nil }
         return (try? JSONDecoder().decode(Lenient<Account>.self, from: d).all) ?? []
     }
+    /// Whose songs may be on the disk. Nil: the list is there, and not all of it could be read or understood. Then nothing may be taken for left over.
+    static func sure() -> Set<String>? {
+        guard FileManager.default.fileExists(atPath: file.path(percentEncoded: false)) else { return [] }
+        guard let d = try? Data(contentsOf: file), let all = try? JSONDecoder().decode([Account].self, from: d) else { return nil }
+        return Set(all.map(\.id))
+    }
     static func write(_ all: [Account]) {
         let e = JSONEncoder(); e.outputFormatting = [.withoutEscapingSlashes, .prettyPrinted]
         do { try e.encode(all).write(to: file, options: .atomic) } catch { log.error("servers: \(error.localizedDescription)") }

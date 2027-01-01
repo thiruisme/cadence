@@ -118,7 +118,8 @@ final class Streams {
             Task { s.albums = await Task.detached { Self.albums(c.songs) }.value }
         }
         wishes()
-        let ids = Set(servers.map(\.id)); Task.detached(priority: .utility) { StreamDesk.shared.store.tidy(ids) }
+        // Songs of servers that are signed out of. What is asked is the list itself, not `left`: that may be empty because it could not be read.
+        if let ids = Accounts.sure()?.union(servers.map(\.id)) { Task.detached(priority: .utility) { StreamDesk.shared.store.tidy(ids) } } else { log.error("servers: the list cannot be read, nothing is tidied") }
         StreamDesk.shared.onNews { u, n in Task { @MainActor in Streams.shared.heard(u, n) } }
         guard !servers.isEmpty else { return }
         begin()
