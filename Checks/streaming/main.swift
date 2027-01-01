@@ -1,0 +1,281 @@
+// Holds every kind of server in `Services.all` to the same promises. See README.md.
+import AVFoundation
+import Foundation
+
+setvbuf(stdout, nil, _IOLBF, 0)
+struct Login: Decodable { var user: String, password: String }
+let env = ProcessInfo.processInfo.environment, what = CommandLine.arguments.dropFirst().first ?? "reads"
+let login = try JSONDecoder().decode(Login.self, from: Data(contentsOf: URL(filePath: env["LOGIN"]!)))
+let music = URL(filePath: env["MUSIC"]!).resolvingSymlinksInPath()
+/// kind of server → where it really is, and where the bad line to it begins.
+let places: [String: (straight: Int, bad: Int)] = ["jellyfin": (18096, 28097), "navidrome": (14533, 24534)]
+try? FileManager.default.removeItem(at: StreamPlaces.root)
+for d in [StreamPlaces.data, StreamPlaces.caches] { try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true) }
+
+nonisolated(unsafe) var bad = 0
+func check(_ ok: Bool, _ w: String) { if ok { print("  ok  ", w) } else { print("  BAD ", w); bad += 1 } }
+func since(_ c: ContinuousClock.Instant) -> String { let d = ContinuousClock.now - c; return String(format: "%.0f ms", Double(d.components.seconds) * 1000 + Double(d.components.attoseconds) / 1e15) }
+func rest(_ s: Double) async { try? await Task.sleep(for: .seconds(s)) }
+@discardableResult func until(_ most: Double, isolation: isolated (any Actor)? = #isolation, _ f: () -> Bool) async -> Bool { let c = ContinuousClock.now; while !f() { if c.duration(to: .now) > .seconds(most) { return false }; await rest(0.03) }; return true }
+
+/// A song from a place on, as the player takes it.
+func pcm(_ b: SongBytes?, at s: Double, length: Double, most: Int = .max, patience: Double = 25) -> (samples: [Float], rate: Double, length: Double)? {
+    guard let b else { return nil }
+    let more = DispatchSemaphore(value: 0), r = StreamReader(b, at: s, length: length) { more.signal() }
+    defer { r.close() }
+    var out: [Float] = []
+    while out.count / 2 < most {
+        let n = r.take(min(4096, most - out.count / 2)) { a, b, k in for i in 0..<k { out.append(a[i]); out.append(b[i]) } }
+        if n == 0 { switch r.state { case .over: return (out, r.rate, r.length); case .broken: return nil; case .waiting, .opening: if more.wait(timeout: .now() + patience) == .timedOut { return nil }; case .flowing: continue } }
+    }
+    return (out, r.rate, r.length)
+}
+/// The same from the file, as Apple's own reader has it.
+func truth(_ u: URL, at s: Double = 0) -> [Float] {
+    let f = try! AVAudioFile(forReading: u, commonFormat: .pcmFormatFloat32, interleaved: false); f.framePosition = AVAudioFramePosition(s * f.processingFormat.sampleRate)
+    var out: [Float] = []; let b = AVAudioPCMBuffer(pcmFormat: f.processingFormat, frameCapacity: 65536)!
+    while (try? f.read(into: b)) != nil, b.frameLength > 0 { let l = b.floatChannelData![0], r = b.floatChannelData![min(1, Int(b.format.channelCount) - 1)]; for i in 0..<Int(b.frameLength) { out.append(l[i]); out.append(r[i]) } }
+    return out
+}
+func apart(_ a: ArraySlice<Float>, _ b: ArraySlice<Float>) -> Float { a.isEmpty || b.isEmpty ? 9 : zip(a, b).reduce(0) { max($0, abs($1.0 - $1.1)) } }
+/// How far apart the sound from the middle is from the file's; a compressed song may land differently, as Apple's own reader does.
+func apart(_ x: [Float], in t: [Float], _ f: URL, at s: Double, _ rate: Double) -> Float { min(apart(x[...], t[min(t.count, Int(s * rate) * 2)...]), apart(x[...], truth(f, at: s)[...])) }
+/// How many seconds from where it should be that sound is found in the file; nil: nowhere within two seconds.
+func off(_ x: [Float], in t: [Float], at s: Double, _ rate: Double) -> Double? {
+    let want = Int(s * rate), n = min(30000, x.count / 2 - 500); guard n > 100 else { return nil }
+    for d in 0..<Int(rate * 2) { for o in d == 0 ? [0] : [d, -d] where want + o + 500 >= 0 && want + o + 500 + n <= t.count / 2 {
+        var i = 0; while i < n, abs(x[(500 + i) * 2] - t[(want + o + 500 + i) * 2]) < 0.01 { i += 1 }; if i == n { return Double(o) / rate } } }
+    return nil
+}
+func original(_ s: RemoteSong) -> URL? {
+    for case let u as URL in FileManager.default.enumerator(at: music, includingPropertiesForKeys: nil)! where ["flac", "m4a", "mp3", "wav", "ogg", "opus"].contains(u.pathExtension) && u.deletingPathExtension().lastPathComponent.precomposedStringWithCanonicalMapping.hasSuffix(" " + s.title.precomposedStringWithCanonicalMapping) { return u }
+    return nil
+}
+func same(_ a: URL?, _ b: URL?) -> Bool { guard let a, let b, let x = try? Data(contentsOf: a), let y = try? Data(contentsOf: b) else { return false }; return x == y }
+/// How the bad line behaves from now on; what was asked over it so far.
+@discardableResult func line(_ port: Int, _ q: String) -> [String] { (try? String(contentsOf: URL(string: "http://127.0.0.1:\(port)/_ctl?\(q)")!, encoding: .utf8)).map { $0.split(separator: "\n").map(String.init) } ?? [] }
+
+let desk = StreamDesk.shared
+desk.set(StreamDesk.Wishes())
+
+// ---------- What needs no server ----------
+if what == "alone" {
+    print("what needs no server")
+    check(Finder.places("nas").map(\.absoluteString) == ["https://nas", "http://nas", "http://nas:8096", "http://nas:4533", "http://nas.local:8096", "http://nas.local:4533"], "a bare name")
+    check(Finder.places("https://a.b/jf/web/#/home").first?.absoluteString == "https://a.b/jf", "copied from a browser")
+    check(Finder.places("1.2.3.4:99").map(\.absoluteString) == ["https://1.2.3.4:99", "http://1.2.3.4:99"], "with a port"); check(Finder.places("not a place").isEmpty && Finder.places("ftp://x").isEmpty && Finder.places("").isEmpty, "no address")
+    check(seconds("2026-12-31T19:47:15.4378203Z") == 1_798_746_435 && seconds("2027-01-01T01:17:15+05:30") == 1_798_746_435 && seconds(nil) == 0 && seconds("rubbish that is long enough") == 0, "dates")
+    var sp = Spans(); for r in [10..<20, 30..<40, 0..<5, 20..<30] as [Range<Int64>] { sp.add(r) }; check(sp.all == [0..<5, 10..<40] && sp.hole(10) == 40 && sp.hole(5) == 5 && sp.count == 35 && sp.run(12) == 28, "stretches of a file")
+    var rnd = SystemRandomNumberGenerator(), flags = [Bool](repeating: false, count: 400), many = Spans(), right = true
+    for _ in 0..<600 { let a = Int.random(in: 0..<400, using: &rnd), b = min(400, a + Int.random(in: 0..<25, using: &rnd)); many.add(Int64(a)..<Int64(b)); for i in a..<b { flags[i] = true }; if many.count != Int64(flags.filter { $0 }.count) || (0..<400).contains(where: { (many.run(Int64($0)) > 0) != flags[$0] }) { right = false } }; check(right, "stretches, six hundred by chance")
+    // What an older or a newer version wrote.
+    let old = Data(#"[{"id":"abc","kind":"jellyfin","addresses":["http://x"]},{"rubbish":1},{"id":"q","kind":"later","server":"s","user":"u","addresses":["http://y"],"new":true}]"#.utf8)
+    let read = try JSONDecoder().decode(Lenient<Account>.self, from: old).all; check(read.map(\.id) == ["abc", "q"] && read[1].kindName == "later", "servers of other versions")
+    let id = SongStore.Name(account: "a", song: "x/ü~%_1", quality: .high)
+    let store = SongStore(passing: StreamPlaces.caches.appending(path: "S"), lasting: StreamPlaces.data.appending(path: "S"))
+    func put(_ n: SongStore.Name, _ size: Int, kept: Bool = false) { let p = store.place(n).appendingPathExtension("part"); try! Data(count: size).write(to: p); store.landed(n, from: p, kind: "mp3", kept: kept) }
+    put(id, 100); check(SongStore(passing: store.passing, lasting: store.lasting).whole("a", id.song)?.quality == .high, "any id is a file's name, and found again")
+    for i in 0..<10 { put(.init(account: "a", song: "s\(i)"), 1000); await rest(0.005) }
+    put(.init(account: "a", song: "k"), 5000); store.keep("a", "k", true); store.used(.init(account: "a", song: "s0")); store.hold(.init(account: "a", song: "s1"), true)
+    store.shrink(to: 3200); check(store.has("a", "s0") && store.has("a", "s1") && store.has("a", "s9") && !store.has("a", "s2") && !store.has("a", "s8") && store.isKept("a", "k") && store.room == (5000, 3000), "makes room: the last heard, the one in use and the kept ones stay \(store.room)")
+    do {          // the same songs in several places
+        func e(_ t: String, _ n: Int, _ al: String = "Blue Hour", _ ar: String = "The Tides", _ s: Double = 200, _ w: Int = 0) -> Twins.Entry { .init(title: t, artist: ar, albumArtist: ar, album: al, track: n, disc: 1, duration: s, worth: w) }
+        typealias P = Twins.Place
+        let one = [e("Dawn", 1), e("Noon", 2)], two = [e("dawn", 1), e("Noon", 2), e("Dusk", 3)], three = [e("Dawn (feat. Someone)", 1, "Blue Hour", "The Tides", 201.4)]
+        var a = Twins.match([[], one, two, three], own: true)
+        check(a.shown[1] == [P(list: 2, at: 0), P(list: 2, at: 1)] && a.shown[2] == [0, 1, 2].map { P(list: 2, at: $0) } && a.shown[3] == [P(list: 2, at: 0)], "three servers: the one that has most of the album shows it, whole")
+        a = Twins.match([one, two], own: true); check(a.shown[0] == [P(list: 0, at: 0), P(list: 0, at: 1)] && a.shown[1] == [P(list: 0, at: 0), P(list: 0, at: 1), P(list: 1, at: 2)], "the device's own songs come first, what they lack is added")
+        a = Twins.match([[], [e("Dawn", 1, "Blue Hour", "The Tides", 200, 320)], [e("Dawn", 1, "Blue Hour", "The Tides", 200, 5000)]], own: true); check(a.shown[1] == [P(list: 2, at: 0)], "as many songs on both: the better quality")
+        a = Twins.match([[], one, one], own: true); check(a.shown[2] == [P(list: 1, at: 0), P(list: 1, at: 1)], "all the same: the server signed in to first")
+        a = Twins.match([[], [e("Dawn", 1)], [e("Dawn", 1, "Blue Hour", "The Tides", 231), e("Dawn", 1, "Best Of"), e("Dawn (Live)", 1), e("Dawn", 1, "Blue Hour", "Other People"), e("Dawn", 4)]], own: true); check(a.shown[2].enumerated().allSatisfy { $1 == P(list: 2, at: $0) }, "another length, album, version, artist or number is another song")
+        a = Twins.match([[], [e("Où est", 1, "L’été & Co", "Zoë")], [e("Ou Est", 1, "L'ete and Co", "ZOE")]], own: true); check(a.shown[1] == [P(list: 1, at: 0)] && a.shown[2] == [P(list: 1, at: 0)], "written in another way, the same")
+        a = Twins.match([[], [e("மழை", 1, "மழைக்காலம்", "கடல்")], [e("மழு", 1, "மழைக்காலம்", "கடல்"), e("மழை", 1, "மழைக்காலம்", "கடல்")]], own: true); check(a.shown[2] == [P(list: 2, at: 0), P(list: 1, at: 0)] || a.shown[1] == [P(list: 2, at: 1)], "in Tamil a vowel makes another title")
+        a = Twins.match([[], [e("夜の電車", 1, "駅")], [e("夜の電車", 1, "駅")]], own: true); check(a.shown[2] == [P(list: 1, at: 0)], "in Japanese")
+        a = Twins.match([[], [e("Song", 1, "", "A")], [e("Song", 1, "", "A")]], own: true); check(a.shown[2] == [P(list: 1, at: 0)], "without an album")
+        let many = (0..<30_000).map { e("Song \($0)", $0 % 12 + 1, "Album \($0 / 12)", "Artist \($0 / 120)") }, t = ContinuousClock.now; a = Twins.match([[], many, many], own: true); check(a.shown[2].allSatisfy { $0.list == 1 } && t.duration(to: .now) < .seconds(2), "two servers with 30 000 songs each: \(since(t))")
+    }
+    do {          // songs that were begun and left take room too
+        let s = SongStore(passing: StreamPlaces.caches.appending(path: "p2"), lasting: StreamPlaces.data.appending(path: "l2"))
+        func part(_ n: String, _ days: Double) -> URL { let u = s.place(.init(account: "a", song: n, quality: .original)).appendingPathExtension("part"); try! Data(count: 100_000).write(to: u); try! FileManager.default.setAttributes([.modificationDate: Date.now.addingTimeInterval(-days * 86_400)], ofItemAtPath: u.path(percentEncoded: false)); return u }
+        func there(_ u: URL) -> Bool { FileManager.default.fileExists(atPath: u.path(percentEncoded: false)) }
+        let new = part("new", 0), mid = part("mid", 3), old = part("old", 20), used = part("used", 5)
+        s.hold(.init(account: "a", song: "used", quality: .original), true)
+        s.shrink(to: 8 * 150_000); check(there(new) && !there(mid) && !there(old) && there(used), "begun and left: an eighth of the room, and the one in use stays")
+        s.clear(); check(!there(new) && there(used), "cleared, but for the one in use")
+    }
+    store.keep("a", "k", false); check(store.room.kept == 0 && store.has("a", "k"), "no longer kept, still there"); store.clear(); check(!store.has("a", "k") && store.has("a", "s1"), "cleared"); store.forget("a"); check(store.all("a").isEmpty && SongStore(passing: store.passing, lasting: store.lasting).all("a").isEmpty, "forgotten")
+    // A large library.
+    var big = Catalogue(); big.songs = (0..<50_000).map { i in RemoteSong(id: "id\(i)-0123456789abcdef", title: "Title \(i) மழை", artist: "Artist \(i / 40)", album: "Album \(i / 12)", albumArtist: "Artist \(i / 40)", albumID: "al\(i / 12)", track: i % 12 + 1, disc: 1, year: 2000, duration: 201.52, added: 1.7e9, kind: "flac", size: 30_000_000, bitRate: 900, cover: "c\(i / 12)", words: true, gain: -7.5, peak: 0.98) }; big.lists = [RemoteList(id: "l", name: "A\tb\n", songs: ["id1"])]; big.loved = ["id3"]; big.mark = "m"
+    var c = ContinuousClock.now; CatalogueFile.write(big, "big"); print("    50 000 songs written in \(since(c))"); c = .now; let back = CatalogueFile.read("big"); check(back == big, "50 000 songs read in \(since(c))")
+    try Data("cadence songs 1\nhalf a li".utf8).write(to: StreamPlaces.data.appending(path: "server-cut.songs")); check(CatalogueFile.read("cut")?.songs.isEmpty == true && CatalogueFile.read("none") == nil, "a file cut short")
+    finish()
+}
+
+/// Into the middle of a song of which nothing is said to be there: how near it lands, and whether it ends where it should.
+if what == "habits" { habits(); finish() }
+if what == "jumps" {
+    final class Far: ByteSource, @unchecked Sendable { let d: Data, kind: String, whole: URL? = nil; var asked = 0; init(_ u: URL) { d = try! Data(contentsOf: u); kind = u.pathExtension }; var size: Int64 { Int64(d.count) }
+        func read(_ to: UnsafeMutableRawPointer, at: Int64, count: Int) -> Int { let n = max(0, min(count, d.count - Int(at))); if n > 0 { d.copyBytes(to: to.assumingMemoryBound(to: UInt8.self), from: Int(at)..<Int(at) + n) }; asked += n; return n }; func has(_ r: Range<Int64>) -> Bool { false }; func cancel() {} }
+    for u in (FileManager.default.enumerator(at: music, includingPropertiesForKeys: nil)!.allObjects as! [URL]) where ["mp3", "flac"].contains(u.pathExtension) {
+        let t = truth(u), b = Far(u), rate = try AVAudioFile(forReading: u).processingFormat.sampleRate, long = Double(t.count) / 2 / rate; var offs: [Double?] = [], ends: [Double] = [], most = 0
+        for k in 1..<8 { let f = try SongFile(b), at = (long * Double(k) / 8 * 10).rounded() / 10; b.asked = 0; f.framePosition = Int64(at * rate); let p = AVAudioPCMBuffer(pcmFormat: f.processingFormat, frameCapacity: 32768)!; try f.read(into: p); most = max(most, b.asked)
+            let l = p.floatChannelData![0], r = p.floatChannelData![1]; let o = off((0..<Int(p.frameLength)).flatMap { [l[$0], r[$0]] }, in: t, at: at, rate); offs.append(o)
+            if env["SHOW"] != nil, o == nil { let k = Int(p.frameLength); var q = Double(k), p2 = AVAudioPCMBuffer(pcmFormat: f.processingFormat, frameCapacity: 4096)!; let g = try SongFile(b); g.framePosition = f.framePosition - Int64(k); while true { try g.read(into: p2); if p2.frameLength == 0 { break }; q += Double(p2.frameLength) }; q -= Double(k); _ = p2; p2 = p
+                let near = Int(((long + 0.016 - q / rate) * rate).rounded()); var best = (9e9, 0, 0); for c in near - 1300...near + 1300 where c >= 0 && c + k < t.count / 2 { var sum = 0.0; for i in stride(from: 2000, to: k - 10, by: 37) { sum += Double(abs(l[i] - t[(c + i) * 2])) }; if sum < best.0 { best = (sum, c, 0) } }
+                let e = (0..<min(k, t.count / 2 - best.1)).filter { abs(l[$0] - t[(best.1 + $0) * 2]) > 0.01 }; print("    at \(at): really \(Double(best.1) / rate - at) off, \(e.count) samples differ, first \(e.prefix(3)), last \(e.suffix(3)), of \(k)") }
+            var n = Double(p.frameLength); while true { try f.read(into: p); if p.frameLength == 0 { break }; n += Double(p.frameLength) }; ends.append(n / rate + at + (o ?? 0) - long) }
+        check(offs.allSatisfy { $0 != nil && abs($0!) < (u.pathExtension == "flac" ? 0.0001 : 0.7) } && ends.allSatisfy { abs($0) < 0.06 }, "\(u.lastPathComponent): off by \(offs.map { $0.map { String(format: "%.3f", $0) } ?? "?" }.joined(separator: " ")) s, ends late by \(ends.map { String(format: "%.3f", $0) }.joined(separator: " ")), \(most >> 10) kB read of \(b.d.count >> 10)")
+    }
+    finish()
+}
+
+// ---------- Signing in ----------
+struct Host { let name: String, found: Found, service: any MusicService, account: Account, secret: Secret, bad: Int; var all = Catalogue() }
+var hosts: [Host] = []
+for type in Services.all {
+    guard let p = places[type.kind.id] else { check(false, "no test server for \(type.kind.name)"); continue }
+    let u = URL(string: "http://127.0.0.1:\(p.straight)")!, f = try await Finder.ask(u); check(f.kind == type.kind.id && f.url == u && !f.version.isEmpty, "\(f.kindName) \(f.version) says who it is")
+    let (a, k) = try await type.enter(f, user: login.user, password: login.password)
+    var h = Host(name: type.kind.id, found: f, service: type.init(a, k), account: a, secret: k, bad: p.bad)
+    let c = ContinuousClock.now; h.all = try await h.service.catalogue(nil) { _ in }
+    check(h.all.songs.count == 34, "\(h.name): \(h.all.songs.count) songs in \(since(c))")
+    desk.set(h.name, h.service); desk.set(h.name, songs: h.all.songs); hosts.append(h)
+}
+func finish() -> Never { print(bad == 0 ? "ALL GOOD" : "\(bad) BAD"); exit(bad == 0 ? 0 : 1) }
+
+/// What is asked and told, of every kind.
+if what == "asks" {
+    for h in hosts { print("asked and told:", h.name); let s = h.service, all = h.all
+        check(Set(all.songs.map(\.cover)).count == 10 && all.songs.allSatisfy { !$0.title.isEmpty && !$0.album.isEmpty && !$0.albumArtist.isEmpty && $0.track > 0 && $0.year > 2000 && $0.duration > 10 && $0.added > 1e9 && !$0.kind.isEmpty }, "every song is described")
+        check(Set(all.songs.filter { $0.album == "Night Drive" }.map(\.albumArtist)) == ["Various Artists"] && all.songs.filter { $0.album == "Glass Harbour" && $0.disc == 2 }.count == 3, "several singers, several discs")
+        let c = ContinuousClock.now, two = try await s.catalogue(all) { _ in }; check(two.songs == all.songs, "asked again, nothing new, \(since(c))")
+        let a = all.songs[0].id, b = all.songs[1].id, d = all.songs[2].id, before = Set(all.loved)
+        try await s.tell(.love(a, true)); try await s.tell(.love(b, true)); check(Set(try await s.catalogue(all) { _ in }.loved) == before.union([a, b]), "loved")
+        try await s.tell(.love(a, false)); try await s.tell(.love(b, false)); check(Set(try await s.catalogue(all) { _ in }.loved) == before.subtracting([a, b]), "and no longer")
+        let p = try await s.make("மழை / 夜 & co", [a, b, d]); func now() async throws -> RemoteList? { try await s.catalogue(all) { _ in }.lists.first { $0.id == p } }
+        var n = try await now(); check(n?.songs == [a, b, d] && n?.name == "மழை / 夜 & co", "a list is made")
+        try await s.tell(.arrange([d, a, b], list: p)); n = try await now(); check(n?.songs == [d, a, b], "arranged")
+        try await s.tell(.remove([a], list: p)); n = try await now(); check(n?.songs == [d, b], "one taken out")
+        try await s.tell(.add([a, b], list: p)); n = try await now(); check(n?.songs == [d, b, a], "one added, none twice \(n?.songs.map { [a: "a", b: "b", d: "d"][$0] ?? "?" } ?? ["no list"])")
+        // Again and again, one straight after the other: nothing may be lost between them.
+        var wrong = 0, want = [d, b, a]; for i in 0..<15 { let x = [a, b, d][i % 3]; try await s.tell(.remove([x], list: p)); try await s.tell(.add([x], list: p)); want.removeAll { $0 == x }; want.append(x); if try await now()?.songs != want { wrong += 1; want = try await now()?.songs ?? [] } }; await rest(1); if try await now()?.songs != want { wrong += 100 }; check(wrong == 0, "thirty changes in a row, \(wrong) wrong")
+        try await s.tell(.rename(list: p, "Other")); n = try await now(); check(n?.name == "Other" && n?.songs.count == 3, "renamed")
+        try await s.tell(.remove([a, b, d], list: p)); n = try await now(); check(n?.songs == [], "emptied")
+        try await s.tell(.drop(list: p)); n = try await now(); check(n == nil, "gone")
+        try await s.tell(.began(a)); try await s.tell(.played(a, at: Date.now.timeIntervalSince1970 - 100)); check(true, "played")
+        let w = all.songs.first { $0.title == "Salt Line" }!; check(try await s.words(w.id)?.hasPrefix("[00:00.00]Salt Line 1\n[00:06.00]") == true, "words"); check(try await s.words(all.songs.first { $0.title == "Room One" }!.id) == nil, "no words")
+        check((await StreamCovers.shared.data(h.name, w.cover, px: 300)?.count ?? 0) > 1000, "cover"); let none = await StreamCovers.shared.data(h.name, "nonsense/x", px: 300); check(none == nil, "no cover")
+        do { _ = try await s.words("nonsense-" + a); check(true, "nonsense is answered") } catch { check((error as? StreamError)?.passing == false, "nonsense is not asked for again: \(error)") }
+    }
+    print("found:"); for (typed, kind) in [("127.0.0.1:18096", "jellyfin"), ("http://127.0.0.1:14533/app/", "navidrome"), ("localhost:18096/web/#/home", "jellyfin")] { let c = ContinuousClock.now, f = try? await Finder.look(typed); check(f?.kind == kind, "\(typed) \(since(c))") }
+    for typed in ["127.0.0.1:9", "example.invalid"] { do { _ = try await Finder.look(typed); check(false, typed) } catch { check(error as? StreamError == .unreachable, "\(typed): \(error)") } }
+    let t = await Services.of("jellyfin")!.ticket(hosts[0].found); check(t?.code.count == 6, "a number to sign in with"); if let t { let e = try await Services.of("jellyfin")!.enter(hosts[0].found, t); check(e == nil, "nobody has typed it in") }
+    // Last, since a server may be cross about it for a while.
+    for h in hosts { let type = Services.of(h.name)!
+        do { _ = try await type.enter(h.found, user: login.user, password: "wrong"); check(false, "a wrong password") } catch { check(error as? StreamError == .refused, "\(h.name): a wrong password is refused: \(error)") }
+        let w = type.init(h.account, Secret(token: "wrong", salt: "x")); desk.set("wrong", w); desk.set("wrong", songs: [h.all.songs[0]]); let u = StreamDesk.url("wrong", h.all.songs[0].id), f = desk.file(u)!; desk.plan([u])
+        await until(20) { desk.here(u) != nil || f.fault == .refused && !f.state.contains("again true") }; check(f.fault == .refused && desk.here(u) == nil || same(desk.here(u), original(h.all.songs[0])), "\(h.name): a page that says no is not taken for a song; \(f.state)"); desk.plan([]); desk.forget("wrong")
+    }
+    finish()
+}
+
+/// Every kind of file, sample by sample.
+if what == "reads" {
+    for h in hosts { print("read:", h.name)
+        for s in h.all.songs where s.track == 1 && s.disc <= 1 {
+            let u = StreamDesk.url(h.name, s.id); guard let file = original(s) else { check(false, "no file for \(s.title)"); continue }
+            desk.plan([u]); let c = ContinuousClock.now
+            guard let first = pcm(desk.bytes(u), at: 0, length: s.duration, most: 4096) else { check(false, "\(s.kind) \(s.title): no sound"); continue }; let quick = since(c), c2 = ContinuousClock.now, place = min(30, s.duration / 2)
+            guard let mid = pcm(desk.bytes(u), at: place, length: s.duration, most: 4096) else { check(false, "\(s.kind): no sound from the middle"); continue }; let seek = since(c2)
+            guard let whole = pcm(desk.bytes(u), at: 0, length: s.duration) else { check(false, "\(s.kind): not whole"); continue }
+            let t = truth(file), d = [apart(first.samples[...], t[...]), apart(mid.samples, in: t, file, at: place, whole.rate), apart(whole.samples[...], t[...])]
+            check(whole.samples.count == t.count && d.max()! < 0.02, "\(s.kind) \(s.title): first \(quick), middle \(seek); \(whole.samples.count / 2) of \(t.count / 2) samples, apart \(d)")
+            await until(3) { desk.here(u) != nil }; check(same(desk.here(u), file), "the file is the same")
+            let again = pcm(desk.bytes(u), at: 0, length: s.duration); check(again?.samples == whole.samples, "and sounds the same from here")
+        }
+        // One tone cut in three: joined, it is one tone.
+        var tone: [Float] = []; for n in ["Segue I", "Segue II", "Segue III"] { let s = h.all.songs.first { $0.title == n }!, u = StreamDesk.url(h.name, s.id); desk.plan([u]); tone += pcm(desk.bytes(u), at: 0, length: s.duration)?.samples ?? [] }
+        var jump: Float = 0; for i in stride(from: 2, to: tone.count, by: 2) { jump = max(jump, abs(tone[i] - tone[i - 2])) }; check(tone.count == 60 * 44100 * 2 && jump < 0.0075, "three songs without a gap, largest step \(jump)")
+    }
+    finish()
+}
+
+/// Made smaller by the server.
+if what == "smaller" {
+    desk.set(StreamDesk.Wishes(free: .medium))
+    for h in hosts { print("smaller:", h.name)
+        for s in h.all.songs where s.track == 2 && s.disc <= 1 {
+            let u = StreamDesk.url(h.name, s.id), c = ContinuousClock.now; desk.plan([u])
+            guard let first = pcm(desk.bytes(u), at: 0, length: s.duration, most: 4096) else { check(false, "\(s.kind) \(s.title): no sound \(desk.file(u)?.state ?? "")"); continue }; let quick = since(c)
+            let mid = pcm(desk.bytes(u), at: s.duration / 2, length: s.duration, most: 4096), whole = pcm(desk.bytes(u), at: 0, length: s.duration)
+            await until(3) { desk.here(u) != nil }
+            let l = Double(whole?.samples.count ?? 0) / 2 / (whole?.rate ?? 1), size = (try? desk.here(u)?.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+            check(mid != nil && abs(l - s.duration) < 0.5 && first.samples.count == 8192 && size > 0 && Double(size) / s.duration < 30_000, "\(s.kind) \(s.title): first \(quick), \(String(format: "%.2f", l)) of \(s.duration) s, \(size / 1000) kB")
+        }
+    }
+    finish()
+}
+
+/// Over a bad line.
+if what == "rough" {
+    for h in hosts where env["ONLY"].map({ $0 == h.name }) ?? true { print("a bad line:", h.name)
+        var a = h.account; a.addresses = [URL(string: "http://127.0.0.1:\(h.bad)")!]; let s = Services.of(h.name)!.init(a, h.secret); desk.set(h.name, s)
+        func song(_ x: String) -> (URL, URL, RemoteSong) { let s = h.all.songs.first { $0.title == x }!; return (StreamDesk.url(h.name, s.id), original(s)!, s) }
+        line(h.bad, "clear=1&rate=0&cut=1500000&lag=0"); var (u, file, r) = song("Salt Line"); var c = ContinuousClock.now; desk.plan([u])
+        await until(20) { desk.here(u) != nil }; check(same(desk.here(u), file), "broken off every 1.5 MB: \(since(c)), \(line(h.bad, "clear=1").count) requests")
+        line(h.bad, "cut=0&rate=6000"); (u, file, r) = song("Low Tide"); desk.plan([u]); let f = desk.file(u)!; await until(3) { f.share > 0.3 }
+        line(h.bad, "down=2.5"); await rest(1); check(f.fault == .unreachable && f.share < 1, "the line is dead at \(Int(f.share * 100)) %"); await until(15) { desk.here(u) != nil }; let asked = line(h.bad, "clear=1"); check(same(desk.here(u), file) && asked.count >= 2 && !asked.last!.hasSuffix("=0-"), "goes on by itself from where it was \(asked.map { $0.split(separator: " ").last ?? "" }) \(f.state)")
+        line(h.bad, "rate=1500&lag=60")
+        for x in ["Undertow", "நீல வானம்", "雨の窓", "Median", "Fold", "Room Two", "Vorbis Two", "Opus Two", "Ninety Six"] {
+            (u, file, r) = song(x); desk.plan([u]); c = .now; guard let one = pcm(desk.bytes(u), at: 0, length: r.duration, most: 4096) else { check(false, "\(x): no sound"); continue }
+            let q = since(c), t = truth(file), place = (r.duration * 0.7).rounded(); c = .now; let two = pcm(desk.bytes(u), at: place, length: r.duration, most: 4096), far = since(c), more = r.kind == "mp3" ? pcm(desk.bytes(u), at: place, length: r.duration, most: 32768) : two, share = desk.file(u)?.share ?? 1
+            let o = more.flatMap { off($0.samples, in: t, at: place, one.rate) }, fine = two.map { apart($0.samples, in: t, file, at: place, one.rate) < 0.02 } == true
+            check(apart(one.samples[...], t[...]) < 0.02 && (fine || o.map { abs($0) < 0.0001 } == true || r.kind == "mp3" && o.map { abs($0) < 1 } == true), "\(fine ? "exact" : "off by \(o.map { String(format: "%.3f s", $0) } ?? "?")"), 1.5 MB/s, \(r.kind) \(x): first \(q), far ahead \(far) with \(Int(share * 100)) % here")
+            desk.plan([]); await rest(0.1)
+        }
+        line(h.bad, "rate=0&lag=0&clear=1"); (u, file, r) = song("Undertow")
+        let n = SongStore.Name(account: h.name, song: r.id), g = StreamFile(n, duration: r.duration, guess: 1, straight: false, store: desk.store, wire: s.wire, ask: { [r] in s.sound(r, .original).request }) { _, _ in }!, had = g.share
+        g.fetch(true); await until(10) { g.isWhole }; await rest(0.05); check(had > 0.01 && had < 0.9 && same(desk.store.whole(n), file), "gone on with later, from \(Int(had * 100)) %")
+        // Called off while it waits: at once, and nobody hangs.
+        line(h.bad, "down=4"); (u, file, r) = song("Lanterns"); desk.plan([u]); let b = desk.bytes(u)!; c = .now; Task.detached { try? await Task.sleep(for: .milliseconds(300)); b.cancel() }; var x = [UInt8](repeating: 0, count: 64); let got = try? b.read(&x, at: 0, count: 64); check(got == nil && c.duration(to: .now) < .seconds(1), "called off while waiting: \(since(c))")
+        desk.plan([]); line(h.bad, "down=0&clear=1"); await rest(0.2)
+    }
+    finish()
+}
+
+/// All of it as an app has it.
+if what == "app" { for h in hosts where env["ONLY"].map({ $0 == h.name }) ?? true { await app(h) }; finish() }
+@MainActor func app(_ h: Host) async {
+    print("as an app has it:", h.name); let s = Streams.shared; s.start(Streams.read() ?? []); nonisolated(unsafe) var told: [Bool] = []; s.changed = { told.append($0) }
+    line(h.bad, "clear=1&rate=0&cut=0&lag=0")
+    do { let f = try await Finder.ask(URL(string: "http://127.0.0.1:\(h.bad)")!); try await s.enter(f, user: " " + login.user, password: login.password) } catch { return check(false, "sign in: \(error)") }
+    guard let v = s.servers.last else { return check(false, "no server") }
+    await until(10) { v.songs == 34 && v.mood == .fine }; check(v.songs == 34 && v.albums == 10 && told == [false], "signed in, \(v.songs) songs, \(v.albums) albums, told \(told)")
+    // Watches the server from the side, with the same key: a second one for the same device would make the first worth nothing.
+    var direct = v.account; direct.addresses = h.account.addresses; let eye = Services.of(h.name)!.init(direct, Accounts.secret(v.id)!)
+    let a = h.all.songs[4].id, b = h.all.songs[5].id, was = v.catalogue.loved; told = []
+    line(h.bad, "down=4"); s.did(.love(a, true), v.id); s.did(.love(b, true), v.id); s.did(.love(b, false), v.id); check(v.catalogue.loved == [a] + was && told.count == 3, "loved without a line: shown at once"); await rest(0.5)
+    check(Streams.read()?.last?.1.loved.first == a, "and known after a new start")
+    let on = await eye.lovedNow(); check(!on.contains(a), "the server has not heard of it"); await rest(4); var then: [String] = []; for _ in 0..<28 where !then.contains(a) { await rest(0.5); then = await eye.lovedNow() }
+    // Both words on the other one go out one after the other: what holds is what the server says a moment later, and goes on saying.
+    let soon = then.contains(b); await rest(1.5); then = await eye.lovedNow(); check(then.contains(a) && !then.contains(b), "now it has \(then.contains(a)) \(then.contains(b)) \(v.mood)\(soon ? ", seen in between" : "")")
+    s.did(.love(a, false), v.id); await rest(0.7); let end = await eye.lovedNow(); check(!end.contains(a), "and no longer")
+    let pair = [h.all.songs[0], h.all.songs[1]].map { (account: v.id, song: $0.id) }; s.keep(pair, true); check(s.toCome == 2, "two to keep"); await until(20) { pair.allSatisfy { desk.store.isKept($0.account, $0.song) } }; await rest(0.1); check(pair.allSatisfy { desk.store.isKept($0.account, $0.song) } && s.toCome == 0 && same(desk.store.whole(v.id, h.all.songs[0].id)?.url, original(h.all.songs[0])), "kept, and right; \(s.toCome) to come, \(pair.map { desk.store.isKept($0.account, $0.song) })")
+    // It was gone, and its next turn to be looked for is seconds away: a song that comes from it is proof enough. So is somebody who wants to hear something.
+    for (k, name) in ["a song comes from it: it is there again", "somebody wants to hear something: looked for at once"].enumerated() {
+        line(h.bad, "down=60"); s.refresh(v, now: true); await until(10) { v.isAway }; check(v.isAway, "gone, and known to be"); await rest(6.5); check(v.isAway, "still"); line(h.bad, "down=0"); let c = ContinuousClock.now
+        if k == 0 { desk.plan([StreamDesk.url(v.id, h.all.songs[20].id)]) } else { s.look() }
+        await until(8) { v.mood == .fine }; check(v.mood == .fine && ContinuousClock.now - c < .seconds(1.5), "\(name): \(ContinuousClock.now - c)"); desk.plan([])
+    }
+    // A file that came well and that nothing here can read is asked for as an MP3, once and for all.
+    let x = h.all.songs[8], u = StreamDesk.url(v.id, x.id), f = desk.file(u); check(f?.name.quality == .original, "as it is"); check(!desk.unreadable(StreamDesk.url(v.id, "none")), "not one that nobody knows"); f?.fetch(true); await until(15) { desk.store.whole(v.id, x.id)?.quality == .original }
+    check(desk.unreadable(u) && desk.store.whole(v.id, x.id) == nil && !desk.unreadable(u), "cannot be read: thrown away, and only once"); desk.plan([u]); let g = desk.file(u); await until(15) { desk.here(u) != nil }
+    check(desk.here(u)?.pathExtension == "mp3" && desk.isOdd(v.id, x.id), "comes as an MP3 instead: \(g.map { "\($0.name.quality) \($0.length) whole \($0.isWhole) fault \(String(describing: $0.fault))" } ?? "nothing"), \(String(describing: desk.store.whole(v.id, x.id))), \(desk.here(u)?.lastPathComponent ?? "-"), \(x.kind)")
+    // Another recording under the same name: what is here of the old one goes; new tags change nothing.
+    let y = pair[0].song; var list = v.catalogue.songs; let at = list.firstIndex { $0.id == y }!; list[at].size += 900; list[at].title += "!"; desk.set(v.id, songs: list); check(desk.store.isKept(v.id, y), "new tags: it stays")
+    list[at].size += 900_000; list[at].duration += 9; desk.set(v.id, songs: list); check(!desk.store.has(v.id, y), "another recording: it goes"); desk.set(v.id, songs: v.catalogue.songs)
+    let id = v.id; s.leave(v); await rest(1.5); let left = (FileManager.default.enumerator(at: StreamPlaces.root, includingPropertiesForKeys: [.isRegularFileKey])?.allObjects as? [URL] ?? []).filter { $0.path.contains(id) }
+    check(s.servers.isEmpty && left.isEmpty && Accounts.secret(id) == nil && Accounts.read()?.isEmpty == true, "signed out: nothing is left \(left.map(\.lastPathComponent))")
+}
+extension MusicService { func lovedNow() async -> [String] { do { return try await catalogue(nil) { _ in }.loved } catch { check(false, "the server does not answer: \(error)"); return [] } } }
+print("no such part:", what); exit(2)

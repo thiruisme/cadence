@@ -1,0 +1,115 @@
+// Keeper — fetches the songs that are to stay on this device. On the phone the system does it, also while the app is closed.
+
+import Foundation
+import os
+
+final class Keeper: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
+    static let shared = Keeper()
+    struct Job: Hashable, Sendable { var account: String, song: String }
+    private struct State { var waiting: [Job] = [], easy: Set<Job> = [], going: Set<Job> = [], tries: [Job: Int] = [:], mobile = false, quality = Quality.original, known = false, onEnd: (@Sendable () -> Void)?, news: (@Sendable (Job, Bool) -> Void)? }
+    private let state = OSAllocatedUnfairLock(initialState: State())
+    private static let most = 12
+    private var session: URLSession!
+
+    private override init() {
+        super.init()
+        #if os(iOS)
+        let c = URLSessionConfiguration.background(withIdentifier: "\(Bundle.main.bundleIdentifier ?? "cadence").songs")
+        c.sessionSendsLaunchEvents = true; c.isDiscretionary = false
+        #else
+        let c = URLSessionConfiguration.default
+        #endif
+        c.httpMaximumConnectionsPerHost = 3; c.urlCache = nil; c.httpCookieStorage = nil; c.timeoutIntervalForRequest = 60
+        c.waitsForConnectivity = true
+        session = URLSession(configuration: c, delegate: self, delegateQueue: nil)
+        // What was under way when the app was closed goes on by itself.
+        session.getAllTasks { all in
+            let jobs = all.compactMap { $0.taskDescription.flatMap(Self.job)?.0 }
+            self.state.withLock { $0.going.formUnion(jobs); $0.known = true }
+            self.feed()
+        }
+    }
+    private static func job(_ s: String) -> (Job, Quality)? {
+        let p = s.split(separator: "\u{1f}", omittingEmptySubsequences: false).map(String.init)
+        return p.count == 3 ? (Job(account: p[0], song: p[1]), Int(p[2]).flatMap(Quality.init) ?? .original) : nil
+    }
+
+    /// One that is that small already is taken as it is, and one no player here knows never is.
+    static func quality(_ s: RemoteSong, _ want: Quality, odd: Bool = false) -> Quality {
+        if odd || !Kinds.played(s.kind) && !s.kind.isEmpty { return want == .original ? .high : want }
+        return want != .original && s.bitRate > 0 && s.bitRate <= want.rawValue * 11 / 10 ? .original : want
+    }
+    /// About how large it will be.
+    static func size(_ s: RemoteSong, _ want: Quality) -> Int64 {
+        let q = quality(s, want)
+        if q == .original, s.size > 0 { return s.size }
+        return Int64(max(s.duration, 1) * Double(q != .original ? q.rawValue : s.bitRate > 0 ? s.bitRate : Kinds.lossless(s.kind) ? 950 : 260) * 125)
+    }
+
+    /// `news`: a song has come (true) or cannot be had.
+    func set(quality q: Quality, mobile m: Bool, news: (@Sendable (Job, Bool) -> Void)? = nil) { state.withLock { $0.quality = q; $0.mobile = m; if let news { $0.news = news } } }
+    /// These are wanted, in this order, and nothing else. `easy`: nobody waits for these, so they never come over a phone network.
+    func want(_ jobs: [Job], easy: Set<Job> = []) {
+        let set = Set(jobs)
+        let drop = state.withLock { s in s.easy = easy; s.waiting = jobs.filter { !s.going.contains($0) }; return s.going.subtracting(set) }
+        if !drop.isEmpty { session.getAllTasks { for t in $0 { if let j = t.taskDescription.flatMap(Self.job)?.0, drop.contains(j) { t.cancel() } } } }
+        feed()
+    }
+    var left: Int { state.withLock { $0.waiting.count + $0.going.count } }
+    /// The system has woken the app because of these; it is told when all is put away.
+    func onEnd(_ f: @escaping @Sendable () -> Void) { state.withLock { $0.onEnd = f } }
+
+    private func feed() {
+        while true {
+            let next = state.withLock { s -> (Job, Quality, Bool)? in
+                guard s.known, s.going.count < Self.most, !s.waiting.isEmpty else { return nil }
+                let j = s.waiting.removeFirst(); s.going.insert(j)
+                return (j, s.quality, s.mobile && !s.easy.contains(j))
+            }
+            guard let (j, want, mobile) = next else { return }
+            let desk = StreamDesk.shared
+            if let w = desk.store.whole(j.account, j.song), w.quality == .original || w.quality.rawValue >= want.rawValue && want != .original {          // it was heard lately and is here
+                desk.store.keep(j.account, j.song, true); end(j, true); continue
+            }
+            guard let s = desk.service(j.account), let song = desk.song(j.account, j.song) else { end(j, false); continue }
+            let q = Self.quality(song, want, odd: desk.isOdd(j.account, j.song))
+            var r = s.sound(song, q).request
+            r.allowsCellularAccess = mobile; r.allowsExpensiveNetworkAccess = mobile; r.allowsConstrainedNetworkAccess = mobile
+            let t = session.downloadTask(with: r)
+            t.taskDescription = [j.account, j.song, "\(q.rawValue)"].joined(separator: "\u{1f}")
+            t.priority = 0.2                                                // what is being listened to comes first
+            t.resume()
+        }
+    }
+    func urlSession(_ s: URLSession, task t: URLSessionTask, willPerformHTTPRedirection r: HTTPURLResponse, newRequest n: URLRequest, completionHandler done: @escaping (URLRequest?) -> Void) {
+        done(Wire.onward(t.originalRequest, n, (t.originalRequest?.allHTTPHeaderFields ?? [:]).filter { $0.key.lowercased() == "authorization" }))
+    }
+    private func end(_ j: Job, _ ok: Bool) { let n = state.withLock { s in s.going.remove(j); if ok { s.tries[j] = nil }; return s.news }; n?(j, ok) }
+
+    func urlSession(_ s: URLSession, downloadTask t: URLSessionDownloadTask, didFinishDownloadingTo f: URL) {
+        guard let (j, q) = t.taskDescription.flatMap(Self.job), let r = t.response as? HTTPURLResponse, r.statusCode == 200 else { return }
+        let size = (try? f.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        guard size > 0, r.expectedContentLength <= 0 || Int64(size) >= r.expectedContentLength, let h = try? FileHandle(forReadingFrom: f) else { return }
+        let kind = Kinds.of([UInt8]((try? h.read(upToCount: 64)) ?? Data())); try? h.close()
+        guard let kind else { return }                                      // a page that says no, for one
+        StreamDesk.shared.store.landed(.init(account: j.account, song: j.song, quality: q), from: f, kind: kind, kept: true)
+    }
+    func urlSession(_ s: URLSession, task t: URLSessionTask, didCompleteWithError e: Error?) {
+        guard let (j, _) = t.taskDescription.flatMap(Self.job) else { return }
+        let ok = StreamDesk.shared.store.isKept(j.account, j.song)
+        if !ok, (e as NSError?)?.code != NSURLErrorCancelled {
+            // Three times, and then not before it is asked for again.
+            let more = state.withLock { s in s.tries[j, default: 0] += 1; let n = s.tries[j]!; if n < 3 { s.going.remove(j); s.waiting.append(j); return true }; s.tries[j] = nil; return false }
+            if more { DispatchQueue.global().asyncAfter(deadline: .now() + 3) { self.feed() }; return }
+        }
+        end(j, ok)
+        feed()
+    }
+    #if os(iOS)
+    func urlSessionDidFinishEvents(forBackgroundURLSession s: URLSession) { let f = state.withLock { s in defer { s.onEnd = nil }; return s.onEnd }; if let f { DispatchQueue.main.async { f() } } }
+    #endif
+    func urlSession(_ s: URLSession, didReceive c: URLAuthenticationChallenge, completionHandler done: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        let host = c.protectionSpace.host
+        Wire.vouch(c, trusted: Accounts.read()?.first { $0.addresses.contains { $0.host() == host } }?.trusted, odd: { _ in }, done)
+    }
+}
