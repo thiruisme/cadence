@@ -15,7 +15,7 @@ The colours come from the album cover. There are 8 background patterns, and they
 
 <p><img src="docs/player.webp" width="100%" alt="Four songs playing in Cadence on an iPhone"></p>
 
-Drag the waveform to seek. Tap anywhere else to go back to the list.
+Tap anywhere outside the waveform to go back to the list.
 
 ## Swipes
 
@@ -44,7 +44,7 @@ Drag the waveform to seek. Tap anywhere else to go back to the list.
 
 ## iPhone Duo and iPad
 
-On an open iPhone Duo, and on an iPad held sideways, there are two pages side by side. The queue comes in from the right. The waveform in the bar at the foot can be dragged to seek.
+On an open iPhone Duo, and on an iPad held sideways, there are two pages side by side. The queue comes in from the right.
 
 <p><img src="docs/duo-lists.webp" width="100%" alt="Home page and albums on an open iPhone Duo"></p>
 <p><img src="docs/duo-player.webp" width="100%" alt="An album with two discs, and the player, on an open iPhone Duo"></p>
@@ -54,7 +54,7 @@ On an open iPhone Duo, and on an iPad held sideways, there are two pages side by
 
 ## Colours
 
-The same song in each of the four styles:
+Four styles, and six ways of picking the colours from a cover: Strongest, Dominant, Focus, Edge, Vibrant and Balanced.
 
 <details open>
 <summary><b>Poster</b>: strong, flat colours</summary>
@@ -80,23 +80,19 @@ The same song in each of the four styles:
 <p align="center"><img src="docs/style-rich.webp" width="300" alt="The player in the Rich style"></p>
 </details>
 
-There are also six ways of picking the colours from a cover: Strongest, Dominant, Focus, Edge, Vibrant and Balanced. Both are under Colours in Settings.
-
 <p align="center"><img src="docs/colours.webp" width="620" alt="The Colours page and the first page of Settings"></p>
 
 ## Crescendo
 
-An equaliser with 1 to 31 bands. Pull the curve, or start from one of 9 presets and save your own.
-
-It can correct the sound of 6,033 headphones and imitate another pair. It can also follow a target curve such as Harman or diffuse field, or read a curve from a file.
+An equaliser with 1 to 31 bands and 9 presets. It has corrections for 6,033 headphones, can make one pair sound like another, and has target curves such as Harman and diffuse field.
 
 <p align="center"><img src="docs/crescendo.webp" width="620" alt="Crescendo with the Bass preset, and the list of targets and headphones"></p>
 
 ## Servers and downloads
 
-Songs from a [Jellyfin](https://jellyfin.org) or [Navidrome](https://www.navidrome.org) server are in the same lists as the songs on the device. There can be several servers. A song that is on more than one is shown once.
+Songs from [Jellyfin](https://jellyfin.org) and [Navidrome](https://www.navidrome.org) servers are in the same lists as the songs on the device. A song that is in several places is shown once.
 
-Songs, albums and playlists can be downloaded. Smart downloads fill the space you allow with songs you are likely to play. They are worked out on the device from your play counts, and are off until you switch them on.
+Songs, albums and playlists can be downloaded. Smart downloads fill the space you allow with songs you are likely to play, worked out on the device from your play counts.
 
 <p align="center"><img src="docs/servers.webp" width="620" alt="The Servers and Downloads pages in Settings"></p>
 
@@ -110,7 +106,7 @@ Tamil and Japanese titles can be typed in Latin letters: `mazhai` finds மழ�
 
 ## Icons
 
-14 designs in 11 colours. Change the icon in Settings.
+14 designs in 11 colours.
 
 <details>
 <summary>All 154 icons</summary>
@@ -132,28 +128,26 @@ Tamil and Japanese titles can be typed in Latin letters: `mazhai` finds மழ�
 - Songs in the Music library also show up, except Apple Music downloads, which are DRM-protected
 - Artists, albums, songs, playlists and folders
 - Albums with several discs show where each one begins
-- Play counts, shown in the player and, if you like, in lists
+- Play counts
 
 </details>
 
 <details>
-<summary><b>Playing</b>: gapless, queue, lyrics, sleep timer</summary>
+<summary><b>Playing</b>: gapless, lyrics, sleep timer</summary>
 
 - Gapless playback
-- A queue that can be changed: play next, play last, move, remove
-- Lyrics from the song's tags, from an `.lrc` or `.txt` file with the same name beside it, or from the server. Timed lyrics follow the song; tap a line to go to it
+- Lyrics from the song's tags, from an `.lrc` or `.txt` file with the same name beside it, or from the server. Timed lyrics follow the song
 - Sleep timer
-- The player shows which device the sound comes out of. Tap it to pick another
+- Output device shown in the player
 
 </details>
 
 <details>
-<summary><b>Sound</b>: Crescendo, even volume, sample rate</summary>
+<summary><b>Sound</b>: even volume, sample rate</summary>
 
-- Crescendo, an equaliser that can be switched off
-- The headphones picked in Crescendo are remembered for each output
+- Crescendo remembers the headphones for each output
 - Even volume: songs and albums play at about the same loudness
-- The output is asked for the song's own sample rate
+- Plays at the song's own sample rate where the output can
 
 </details>
 
@@ -174,7 +168,7 @@ Tamil and Japanese titles can be typed in Latin letters: `mazhai` finds மழ�
 
 - Sort by year, title, artist, length, date added or plays
 - A scrubber on long lists
-- Playlists and favourites. Songs in a playlist can be moved by dragging
+- Playlists and favourites
 
 </details>
 
@@ -193,7 +187,7 @@ Tamil and Japanese titles can be typed in Latin letters: `mazhai` finds மழ�
 - Home Screen widget
 - Siri and Shortcuts
 - [ListenBrainz](https://listenbrainz.org) scrobbling
-- CarPlay screens. They need a CarPlay entitlement from Apple, so they are only on in Simulator builds
+- CarPlay, in the Simulator only until Apple grants the entitlement
 
 </details>
 
@@ -214,11 +208,11 @@ Tamil and Japanese titles can be typed in Latin letters: `mazhai` finds மழ�
 
 </details>
 
-Everything that changed is in the [changelog](CHANGELOG.md).
+[All changes](CHANGELOG.md)
 
 ## Install
 
-Cadence is not in the App Store. It is built with Xcode and installed from there. With a free Apple account the app has to be installed again every 7 days; with a paid developer account, once a year.
+Build it with Xcode and install it from there. With a free Apple account it has to be installed again every 7 days, with a paid developer account once a year.
 
 ## Build
 
@@ -237,7 +231,7 @@ Needs Xcode 26 and iOS 26. No dependencies.
 
 [MIT](LICENSE). The fonts, Coiny, Oi and Mochiy Pop P One, are under the [SIL Open Font License](Cadence/Fonts). The headphone corrections come from [AutoEq](https://github.com/jaakkopasanen/AutoEq) by Jaakko Pasanen, under the [MIT licence](Cadence/Sounds/AutoEq-LICENSE.txt).
 
-The songs, artists and covers in the pictures are invented. The device frames around them are [Apple's](https://developer.apple.com/design/resources/). They are not under the MIT licence and may not be taken out of the pictures or used again.
+The device frames in the pictures are [Apple's](https://developer.apple.com/design/resources/) and are not covered by the MIT licence.
 
 No account, no ads, no tracking: [privacy policy](PRIVACY.md).
 
