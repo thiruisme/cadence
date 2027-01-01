@@ -270,7 +270,7 @@ final class StreamFile: @unchecked Sendable {
         error = e
         save()
         // A server that has been asked with a wrong password too often says no to everybody for a while.
-        if e.passing || e == .refused && tries < 5 { if tries == 1 { news(self, .halting(e)) }; retry() } else { on = false; news(self, .failed(e)) }
+        if e.passing || e == .refused && tries < 5 { if tries > 0 { news(self, .halting(e)) }; retry() }          // said each time: whoever heard it may have had a reason to let the first one go by else { on = false; news(self, .failed(e)) }
         gate.broadcast()
     }
 

@@ -70,7 +70,7 @@ final class StreamReader: @unchecked Sendable {
         gate.unlock()
         if call { more() }
         gate.lock(); defer { gate.unlock() }
-        while ready.count >= Self.ahead, !told.off { gate.wait(until: Date(timeIntervalSinceNow: 1)) }
+        while ready.count >= Self.ahead, !told.off { gate.wait() }
         return !told.off
     }
     private func end(bad: Bool) { let call = gate.withLock { told.all = true; told.bad = bad; return !told.off }; if call { more() } }

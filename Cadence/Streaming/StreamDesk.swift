@@ -70,7 +70,9 @@ final class StreamDesk: @unchecked Sendable {
     func song(_ account: String, _ id: String) -> RemoteSong? { state.withLock { $0.songs[account]?[id] } }
     var way: Way { state.withLock { $0.way } }
     func set(_ w: Way) { let was = state.withLock { s in defer { s.way = w }; return s.way }; if was != w { again(); line.async { self.drive() } } }
-    func set(_ w: Wishes) { state.withLock { $0.wishes = w }; line.async { self.store.shrink(to: w.room) } }
+    func set(_ w: Wishes) { state.withLock { $0.wishes = w }; line.async { self.makeRoom() } }
+    /// The song that plays and the next one stay, however little room there is: else they would be fetched again and again.
+    private func makeRoom() { let (most, near) = state.withLock { ($0.wishes.room, Array($0.plan.prefix(2))) }; store.shrink(to: most, but: near.compactMap { Self.parts(place($0)) }) }
     /// Is told of what happens to the songs that are on their way. On any thread.
     func onNews(_ f: @escaping @Sendable (URL, StreamFile.News) -> Void) { state.withLock { $0.news = f } }
 
@@ -171,14 +173,15 @@ final class StreamDesk: @unchecked Sendable {
         line.async { [self] in
             if case .whole = n {
                 state.withLock { if $0.files[f.name] === f { $0.files[f.name] = nil } }
-                store.shrink(to: state.withLock { $0.wishes.room })
+                makeRoom()
             }
-            if case .failed(.answer(507)) = n { store.shrink(to: state.withLock { $0.wishes.room }) }          // no room on the device: what was heard longest ago makes some
+            if case .failed(.answer(507)) = n { makeRoom() }          // no room on the device: what was heard longest ago makes some
             // It is about the server the song is really taken from.
             let at = Self.url(f.name.account, f.name.song)
             // One that cannot be had is not asked for again and again; only where there was no room, once more.
             if case .failed(let e) = n { state.withLock { $0.fails[at, default: 0] += e == .answer(507) ? 1 : 2 } }
-            drive()
+            // One that stumbles waits longer each time. To look at all of them again now would begin that anew, for ever.
+            if case .halting = n {} else { drive() }
             state.withLock { $0.news }?(at, n)
         }
     }

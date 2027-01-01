@@ -131,7 +131,7 @@ final class SongStore: Sendable {
     private func away(_ urls: [URL]) { for u in urls { try? FileManager.default.removeItem(at: u) } }
 
     /// Down to so many bytes, the ones not heard for longest first. What is kept on purpose does not count and does not go.
-    func shrink(to most: Int64) {
+    func shrink(to most: Int64, but near: [(account: String, song: String)] = []) {
         // What was begun gets an eighth of the room, and goes after two weeks in any case.
         let old = Date.now.timeIntervalSince1970 - 14 * 86_400
         var begun: Int64 = 0
@@ -141,7 +141,7 @@ final class SongStore: Sendable {
             var sum = s.whole.values.reduce(begun) { $0 + ($1.kept ? 0 : $1.size) }, out: [URL] = []
             let goal = max(0, min(most, sum - max(0, (1 << 30) - free)))                  // the device is to have a gigabyte left
             guard sum > goal else { return [] }
-            for (n, e) in s.whole.filter({ !$0.value.kept && s.busy[$0.key] == nil }).sorted(by: { $0.value.used < $1.value.used }) {
+            for (n, e) in s.whole.filter({ e in !e.value.kept && s.busy[e.key] == nil && !near.contains { $0.account == e.key.account && $0.song == e.key.song } }).sorted(by: { $0.value.used < $1.value.used }) {
                 if sum <= goal { break }
                 sum -= e.size; s.whole[n] = nil; out.append(e.url)
             }

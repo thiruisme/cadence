@@ -3,10 +3,12 @@
 
 import CryptoKit
 import Foundation
+import os
 
 struct Navidrome: MusicService {
     static let kind = ServiceKind(id: "navidrome", name: "Navidrome", port: 4533)
     let wire: Wire, user: String, secret: Secret
+    private let known = OSAllocatedUnfairLock(initialState: [String: (mark: String, at: ContinuousClock.Instant, list: RemoteList)]())
     init(_ a: Account, _ s: Secret) { wire = Wire(a.addresses[0], trusted: a.trusted); user = a.user; secret = s }
 
     static func meet(_ w: Wire) async throws -> Found? {
@@ -150,13 +152,16 @@ struct Navidrome: MusicService {
         if let g = s.replayGain?.trackGain { r.gain = g; r.peak = s.replayGain?.trackPeak }
         return r
     }
-    /// A list is only asked for again if it was changed.
+    /// A list is only asked for again if it was changed, or after an hour: one that is made by a rule may not say that it was.
     private func lists(_ old: [RemoteList]) async throws -> [RemoteList] {
         var out: [RemoteList] = []
         for l in try await ask("getPlaylists", [], Lists.self).playlists.playlist ?? [] {
+            let mark = "\(l.changed ?? "") \(l.songCount ?? -1) \(l.name ?? "")"
+            if l.changed != nil, let k = known.withLock({ $0[l.id] }), k.mark == mark, k.at.duration(to: .now) < .seconds(3600) { out.append(k.list); continue }
             do {
                 let p = try await ask("getPlaylist", [("id", l.id)], One.self).playlist
                 out.append(RemoteList(id: l.id, name: p.name ?? l.name ?? "", songs: (p.entry ?? []).map(\.id), fixed: p.readonly ?? l.readonly ?? (l.owner.map { $0.lowercased() != user.lowercased() } ?? false)))
+                known.withLock { [new = out.last!] in $0[l.id] = (mark, .now, new) }
             } catch StreamError.gone { continue }
         }
         return out

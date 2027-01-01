@@ -88,29 +88,40 @@ final class Wire: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     private static func door(_ u: URL) -> Int { u.port ?? (u.scheme == "https" ? 443 : 80) }
     /// Whether what was asked last went over the internet, and not only through this house. A name does not say that, the address it led to does.
     var far: Bool {
-        #if CHECKS
+        #if CHECKS || TRIALS
         if let p = base.port, Self.pretend.withLock({ $0.contains(p) }) { return true }
         #endif
         return state.withLock { $0.far }
     }
-    #if CHECKS
+    #if CHECKS || TRIALS
     static let pretend = OSAllocatedUnfairLock(initialState: Set<Int>())
     #endif
     func urlSession(_ s: URLSession, task t: URLSessionTask, didFinishCollecting m: URLSessionTaskMetrics) {
         guard let x = m.transactionMetrics.last(where: { $0.remoteAddress != nil }), let to = x.remoteAddress else { return }
-        state.withLock { [far = x.isProxyConnection || !Self.near(to, x.localAddress)] in $0.far = far }
+        // A public name that leads into the house says nothing: in another network anybody can have it lead there.
+        let name = x.request.url?.host() ?? "", mine = Self.near(to, x.localAddress) && (!Self.isPublic(name) || ["127.0.0.1", "::1"].contains(to))
+        state.withLock { [far = x.isProxyConnection || !mine] in $0.far = far }
     }
     /// An address of this device, of the house, or of a private network such as Tailscale's.
     static func near(_ to: String, _ from: String? = nil) -> Bool {
         func bare(_ s: String) -> String { String(s.prefix { $0 != "%" }) }
-        if let a = IPv4Address(bare(to)) { return near4([UInt8](a.rawValue)) }
+        let own = from.flatMap { IPv4Address(bare($0)) }.map { [UInt8]($0.rawValue) }
+        if let a = IPv4Address(bare(to)) { return near4([UInt8](a.rawValue), own) }
         guard let a = IPv6Address(bare(to)) else { return false }
         let b = [UInt8](a.rawValue)
-        if let v4 = a.asIPv4 { return near4([UInt8](v4.rawValue)) }
+        if let v4 = a.asIPv4 { return near4([UInt8](v4.rawValue), own) }
         if a.isLoopback || a.isLinkLocal || b[0] & 0xfe == 0xfc { return true }
         return from.flatMap { IPv6Address(bare($0)) }.map { [UInt8]($0.rawValue).prefix(8) == b.prefix(8) } == true          // next to us in the same network
     }
-    private static func near4(_ b: [UInt8]) -> Bool { b[0] == 10 || b[0] == 127 || b[0] == 192 && b[1] == 168 || b[0] == 172 && (16...31).contains(b[1]) || b[0] == 169 && b[1] == 254 || b[0] == 100 && (64...127).contains(b[1]) }
+    /// A name the whole internet knows, and none that only a house gives.
+    static func isPublic(_ host: String) -> Bool {
+        let h = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]."))
+        guard h.contains("."), IPv4Address(h) == nil, IPv6Address(h) == nil else { return false }
+        return !["local", "lan", "home", "internal", "localdomain", "localhost", "test", "home.arpa", "fritz.box", "ts.net"].contains { h == $0 || h.hasSuffix("." + $0) }
+    }
+    /// Tailscale's numbers are those some providers give to half a town: they only count between two that both have one.
+    private static func near4(_ b: [UInt8], _ own: [UInt8]?) -> Bool { b[0] == 10 || b[0] == 127 || b[0] == 192 && b[1] == 168 || b[0] == 172 && (16...31).contains(b[1]) || b[0] == 169 && b[1] == 254 || shared(b) && own.map(shared) == true }
+    private static func shared(_ b: [UInt8]) -> Bool { b[0] == 100 && (64...127).contains(b[1]) }
     private func spoke() { state.withLock { if $0.heard != nil { $0.heard = .now } } }
 
     // ---------- Asking ----------

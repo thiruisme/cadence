@@ -15,7 +15,7 @@ async def one(r,w):
             b=('\n'.join(log)).encode(); 
             if 'clear' in q: log.clear()
             w.write(b'HTTP/1.1 200 OK\r\nContent-Length: %d\r\nConnection: close\r\n\r\n'%len(b)+b); await w.drain(); return
-        if time.time()<c['down']: return
+        if time.time()<c['down']: log.append('(nobody there)'); return
         if c['lag']: await asyncio.sleep(c['lag']/1000)
         rng=[h.decode() for h in head.split(b'\r\n') if h.lower().startswith(b'range')]
         keyed=any(h.lower().startswith(b'authorization') and b'Token=' in h for h in head.split(b'\r\n'))
