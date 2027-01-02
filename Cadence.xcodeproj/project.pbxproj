@@ -57,6 +57,7 @@
 		6503F7E06F7CB5C810020BBB /* StreamFile.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3AF507A0A36F71E886C03949 /* StreamFile.swift */; };
 		682EA4CAE308805FB210007B /* Swipes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 25E190D76AEA0555B055DC27 /* Swipes.swift */; };
 		68ABFDEC656BF103E0016ADD /* Glancer.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7782C434C62CB2452140F1C /* Glancer.swift */; };
+		6C3AB7CBDD482756C17FAA9F /* SongStart.swift in Sources */ = {isa = PBXBuildFile; fileRef = B33D3AB0CB1B93D3F9D62290 /* SongStart.swift */; };
 		6CE815FC95022BE7802267FC /* AutoEq-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = DB809B8B4880DD88DF237560 /* AutoEq-LICENSE.txt */; };
 		6DBE5B4CA733E94EEB905C43 /* SongStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6DD682DE5D754520C66E8EF1 /* SongStore.swift */; };
 		71D3B6D3FA792A0F02A085F7 /* Panel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 69E779BFCB752A940767FE6F /* Panel.swift */; };
@@ -219,6 +220,7 @@
 		A3A2A39BFED72F4FC7590E2D /* SQL.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SQL.swift; sourceTree = "<group>"; };
 		A6B708191BE6A563BEE22C61 /* SongFile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SongFile.swift; sourceTree = "<group>"; };
 		AEC6C3875A724BA9DCF3C884 /* ListContent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ListContent.swift; sourceTree = "<group>"; };
+		B33D3AB0CB1B93D3F9D62290 /* SongStart.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SongStart.swift; sourceTree = "<group>"; };
 		B578926EACD67AC237273D94 /* Service.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Service.swift; sourceTree = "<group>"; };
 		B7782C434C62CB2452140F1C /* Glancer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Glancer.swift; sourceTree = "<group>"; };
 		B8E20D6E779A5A88781CE309 /* Flight.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Flight.swift; sourceTree = "<group>"; };
@@ -412,6 +414,7 @@
 				B578926EACD67AC237273D94 /* Service.swift */,
 				0B974EED353EE371C1F69ED8 /* Smart.swift */,
 				A6B708191BE6A563BEE22C61 /* SongFile.swift */,
+				B33D3AB0CB1B93D3F9D62290 /* SongStart.swift */,
 				6DD682DE5D754520C66E8EF1 /* SongStore.swift */,
 				25D81F02FFD9D8F5B4C86F95 /* StreamCovers.swift */,
 				4DE1EAA0E26CA3C77EEFEBBD /* StreamDesk.swift */,
@@ -661,6 +664,7 @@
 				1694B39898AAC6C35B788DCA /* Smart.swift in Sources */,
 				B3B8258CDD0D0AACDF2EB6FD /* SongFile.swift in Sources */,
 				7D0DC605159AF17D480FD8CD /* SongMap.swift in Sources */,
+				6C3AB7CBDD482756C17FAA9F /* SongStart.swift in Sources */,
 				6DBE5B4CA733E94EEB905C43 /* SongStore.swift in Sources */,
 				A05F0D9B79E5869C950AB1A7 /* Sound.swift in Sources */,
 				BD432989DE5E365B4008D5C7 /* Stage.metal in Sources */,

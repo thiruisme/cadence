@@ -6,7 +6,7 @@ import os
 final class Keeper: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
     static let shared = Keeper()
     struct Job: Hashable, Sendable { var account: String, song: String }
-    private struct State { var waiting: [Job] = [], easy: Set<Job> = [], going: Set<Job> = [], tries: [Job: Int] = [:], keyed: Set<String> = [], lost: [Job: ContinuousClock.Instant] = [:], called: Set<Int> = [], mobile = false, quality = Quality.original, known = false, onEnd: (@Sendable () -> Void)?, ended: ContinuousClock.Instant?, news: (@Sendable (Job, Bool) -> Void)? }
+    private struct State { var part: [Job: Double] = [:], waiting: [Job] = [], easy: Set<Job> = [], going: Set<Job> = [], tries: [Job: Int] = [:], keyed: Set<String> = [], lost: [Job: ContinuousClock.Instant] = [:], called: Set<Int> = [], mobile = false, quality = Quality.original, known = false, onEnd: (@Sendable () -> Void)?, ended: ContinuousClock.Instant?, news: (@Sendable (Job, Bool) -> Void)? }
     private let state = OSAllocatedUnfairLock(initialState: State())
     private static let most = 12
     private var session: URLSession!
@@ -126,7 +126,15 @@ final class Keeper: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
     func urlSession(_ s: URLSession, task t: URLSessionTask, willPerformHTTPRedirection r: HTTPURLResponse, newRequest n: URLRequest, completionHandler done: @escaping (URLRequest?) -> Void) {
         done(Wire.onward(t.originalRequest, n, (t.originalRequest?.allHTTPHeaderFields ?? [:]).filter { $0.key.lowercased() == "authorization" }))
     }
-    private func end(_ j: Job, _ ok: Bool) { let n = state.withLock { s in s.going.remove(j); if ok { s.tries[j] = nil }; return s.news }; n?(j, ok) }
+    /// How much of a song that is being fetched has come, from 0 to 1.
+    func part(_ j: Job) -> Double { state.withLock { $0.part[j] ?? 0 } }
+    func urlSession(_ s: URLSession, downloadTask t: URLSessionDownloadTask, didWriteData n: Int64, totalBytesWritten all: Int64, totalBytesExpectedToWrite most: Int64) {
+        guard let (j, q) = t.taskDescription.flatMap(Self.job) else { return }
+        // A song that the server makes smaller comes without its size: then it is reckoned.
+        let size = most > 0 ? most : StreamDesk.shared.song(j.account, j.song).map { Self.size($0, q) } ?? 0
+        if size > 0 { state.withLock { $0.part[j] = min(most > 0 ? 1 : 0.95, Double(all) / Double(size)) } }
+    }
+    private func end(_ j: Job, _ ok: Bool) { let n = state.withLock { s in s.going.remove(j); s.part[j] = nil; if ok { s.tries[j] = nil }; return s.news }; n?(j, ok) }
 
     func urlSession(_ s: URLSession, downloadTask t: URLSessionDownloadTask, didFinishDownloadingTo f: URL) {
         guard let (j, q) = t.taskDescription.flatMap(Self.job), let r = t.response as? HTTPURLResponse else { return }

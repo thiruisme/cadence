@@ -81,6 +81,7 @@ enum Rehearsal {
             case "gap": await gap()
             case "dash": await dash()
             case "ogg": await ogg()
+            case "near": await near()
             case "bad": await bad()
             case "away": await away()
             case "open": await open()
@@ -146,6 +147,23 @@ enum Rehearsal {
             let h = ear.heard
             check(t != nil && player.current?.title == "Vorbis One", "ogg \(i)", "\(ms(first)) \(ms(t)) landed \(player.trialLanded) stalled \(player.stalled) playing \(player.isPlaying) at \(player.time) heard \(h.loud) of \(h.all) \(player.current?.title ?? "-") here \(player.current?.file != nil)")
         }
+    }
+
+    /// Over a slow line: what a swipe or a tap leads to begins at once, because its start is here.
+    private static func near() async {
+        guard let a = album("Glass Harbour"), let b = album("Paper Sun") else { return check(false, "the albums") }
+        if player.isPlaying { player.toggle() }; StreamDesk.shared.store.clear()
+        await lines("rate=1500&lag=60")
+        let cold = await sounds { player.playNode(a, shuffle: false) }
+        check(cold.map { $0 < 0.6 } == true, "out of nowhere over 1.5 MB/s", ms(cold))
+        func here(_ t: Track?) -> Bool { t?.url.map(StreamDesk.shared.isReady) ?? true }
+        await until(25) { here(player.peekTrack(1)) && here(player.peekTrack(2)) && here(player.peekGroup(1)) && here(player.peekGroup(-1)) }
+        for (name, act) in [("the next", { player.step(1) }), ("the one after", { player.step(1) }), ("back", { player.step(-1) })] as [(String, () -> Void)] { let t = await sounds(8, act); check(t.map { $0 < 0.1 } == true, name, ms(t)); await rest(0.4) }
+        await until(25) { here(player.peekGroup(1)) }
+        let other = await sounds { player.stepGroup(1) }; check(other.map { $0 < 0.12 } == true, "another album", ms(other))
+        let t = b.allTracks[1]; await until(40) { player.current?.file != nil }
+        StreamDesk.shared.touch(t.url); await rest(0.1); let tapped = await sounds { player.play(b.allTracks, startAt: 1, context: b) }
+        check(tapped != nil, "a tap on one of which nothing is here", ms(tapped))
     }
 
     /// A song that is begun and moved on in at once, again and again, with nothing of it here yet and with all of it.

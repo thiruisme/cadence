@@ -1,9 +1,10 @@
 // StreamFile — one song on its way here. Its bytes lie in a file at their proper places as they come, and are read from there while the
 // rest is still on the way.
 //
-// The bytes are fetched from where they are wanted to the end, and then what was left out before that. Whoever reads a place that is
-// not there yet waits for it; if it is far from where we are, the fetching goes there. A line that breaks is tried again and goes
-// on with the next missing byte. What has come is written down, so a song that was heard halfway yesterday needs only its other half.
+// First comes what it needs to begin (see SongStart), then the sound to its end, and the cover that lies in front of it last. Whoever
+// reads a place that is not there yet waits for it; if it is far from where we are, the fetching goes there. A line that breaks is tried
+// again and goes on with the next missing byte. What has come is written down, so a song that was heard halfway yesterday needs only its
+// other half.
 
 import Foundation
 import os
@@ -39,7 +40,7 @@ final class Stop: @unchecked Sendable {
 }
 
 final class StreamFile: @unchecked Sendable {
-    enum News: Sendable { case began, whole(URL), halting(StreamError), failed(StreamError) }          // began: the first of it has come, or the first after it had stopped. halting: it is tried again, but someone may want to look whether the server is there at all
+    enum News: Sendable { case began, ready, whole(URL), halting(StreamError), failed(StreamError) }          // began: the first of it has come, or the first after it had stopped. ready: no more than its start was wanted, and that is here. halting: it is tried again, but someone may want to look whether the server is there at all
     let name: SongStore.Name, duration: Double, said: String          // said: what kind of file the server calls it
     private let store: SongStore, news: @Sendable (StreamFile, News) -> Void
     private let part: URL, map: URL, fd: Int32
@@ -48,13 +49,16 @@ final class StreamFile: @unchecked Sendable {
     private var wire: Wire, ask: @Sendable () -> URLRequest
     private var have = Spans(), total: Int64?, guess: Int64, straight = false          // straight: it comes from the beginning only, and often without a word on how long it is
     private var tag = "", kind = "", done = false, finalURL: URL?, error: StreamError?
-    private var main: Pull?, side: Pull?, on = false, limit: Int64?, tries = 0, again: DispatchWorkItem?, wanted: Int64?, saved: Int64 = 0, waiting = 0, least: Double, ended: Int64 = 0
+    private var main: Pull?, sides: [Pull] = [], on = false, brief = false, tries = 0, again: DispatchWorkItem?, wanted: Int64?, saved: Int64 = 0, waiting = 0, least: Double, ended: Int64 = 0
+    private var start = SongStart.unknown, spare = false          // brief: only its start is wanted. spare: what is here of one that comes straight is not thrown away when it is asked for again
     private static let line = DispatchQueue(label: "cadence.stream", qos: .userInitiated)
+    /// What lies less far ahead than this is waited for: to ask anew would take as long.
+    private static let near: Int64 = 192 << 10
 
     /// One request, and where its next byte goes.
     private final class Pull: Wire.Taker, @unchecked Sendable {
-        let file: StreamFile, from: Int64, end: Int64?, aside: Bool
-        var at: Int64, task: URLSessionDataTask?, closed = false                          // with the file's gate closed
+        let file: StreamFile, from: Int64, end: Int64?
+        var at: Int64, aside: Bool, task: URLSessionDataTask?, closed = false                          // with the file's gate closed
         init(_ f: StreamFile, _ a: Int64, _ e: Int64? = nil, aside s: Bool = false) { file = f; from = a; at = a; end = e; aside = s }
         func answer(_ r: HTTPURLResponse) -> Bool { file.answer(self, r) }
         func bytes(_ d: Data) { file.bytes(self, d) }
@@ -74,6 +78,7 @@ final class StreamFile: @unchecked Sendable {
             if lseek(fd, 0, SEEK_END) < have.all.last?.upperBound ?? 0 { have = Spans(); total = nil; tag = ""; kind = "" }          // the system has taken the one and left the other
         } else { ftruncate(fd, 0) }
         store.hold(n, true)
+        learn()
     }
     deinit { store.hold(name, false); close(fd) }
 
@@ -96,11 +101,13 @@ final class StreamFile: @unchecked Sendable {
     var type: String { gate.withLock { kind } }
     func has(_ r: Range<Int64>) -> Bool { gate.withLock { done || have.run(r.lowerBound) >= min(r.upperBound, total ?? .max) - r.lowerBound } }
     var fault: StreamError? { gate.withLock { error } }
+    /// It can begin at once.
+    var isReady: Bool { gate.withLock { ready } }
     /// Someone waits for bytes that are not here.
     var isAwaited: Bool { gate.withLock { waiting > 0 } }
 
     /// For the log.
-    var state: String { gate.withLock { "\(have.all) of \(total ?? -1), on \(on), main \(main.map { "\($0.from)>\($0.at) \($0.closed)" } ?? "-"), again \(again != nil), tries \(tries), fault \(error.map { "\($0)" } ?? "-"), straight \(straight), done \(done)" } }
+    var state: String { gate.withLock { "\(have.all) of \(total ?? -1), on \(on)\(brief ? " brief" : ""), start \(start.need) \(start.known), main \(main.map { "\($0.from)>\($0.at) \($0.closed)" } ?? "-"), again \(again != nil), tries \(tries), fault \(error.map { "\($0)" } ?? "-"), straight \(straight), done \(done)" } }
 
     // ---------- Reading ----------
 
@@ -115,6 +122,8 @@ final class StreamFile: @unchecked Sendable {
             let there = have.run(at), need = min(Int64(n), (total ?? .max) - at)
             if there >= need || done { break }
             if let e = error, !e.passing, again == nil { gate.unlock(); return nil }
+            // An MP3's last bytes are looked at before its first, for an old kind of tag. One that a server has made has none there, and comes only in its order: else the first sound would wait for the whole song.
+            if straight, kind == "mp3", at >= (total ?? guess) - 128, at - have.run(0) > Self.near { gate.unlock(); memset(p, 0, n); return n }
             want(at + there)
             waiting += 1; gate.wait(until: Date(timeIntervalSinceNow: 5)); waiting -= 1
         }
@@ -130,19 +139,46 @@ final class StreamFile: @unchecked Sendable {
 
     // ---------- Fetching ----------
 
-    /// Go on fetching, or leave it at what is here. `most`: no more than its beginning, so that it can start at once if it is wanted.
-    func fetch(_ go: Bool, most: Int64? = nil) {
+    /// Go on fetching, or leave it at what is here. `brief`: no more than it needs to begin at once if it is wanted.
+    func fetch(_ go: Bool, brief b: Bool = false) {
         gate.withLock {
-            let more = go && on && limit != nil && most == nil
-            limit = go ? most : nil
-            if more, main == nil { next(); return }
-            guard go != on else { if go, error?.passing == true { retry(now: true) }; return }
+            let was = brief; brief = go && b
+            guard go != on else {
+                guard go else { return }
+                if error?.passing == true { retry(now: true) } else if was != brief { if brief { enough() }; next() }
+                return
+            }
             on = go
-            if go { if error?.passing == false { error = nil }; next() } else { again?.cancel(); again = nil; halt(main); halt(side); main = nil; side = nil; save(); gate.broadcast() }          // whoever still reads from it sets it going again
+            if go { if error?.passing == false { error = nil }; next() } else { again?.cancel(); again = nil; rest(); save(); gate.broadcast() }          // whoever still reads from it sets it going again
         }
     }
+    /// With the gate closed.
+    private func rest() { halt(main); main = nil; for s in sides { halt(s) }; sides = [] }
+
+    // All of these with the gate closed.
+    /// What it needs to begin is looked up in what is here of it.
+    private func learn() {
+        guard !start.known, !straight, let t = total, !kind.isEmpty else { return }
+        start = SongStart.of(kind, size: t, duration: duration) { [have, fd] at, n in
+            guard have.run(at) >= n else { return nil }
+            var b = [UInt8](repeating: 0, count: n); return pread(fd, &b, n, off_t(at)) == n ? b : nil
+        }
+    }
+    /// The first of that which is missing.
+    private var gap: Range<Int64>? {
+        for r in start.need { let h = have.hole(r.lowerBound), e = min(r.upperBound, total ?? .max); if h < e { return h..<e } }
+        return nil
+    }
+    private var ready: Bool { done || (straight ? have.run(0) >= plenty : start.known && gap == nil) }
+    /// How much of a song that comes straight is enough to begin with.
+    private var plenty: Int64 { Int64(Double(guess) / max(1, duration) * SongStart.seconds * 1.2) + 32 << 10 }
+    /// Nobody wants more than its start: if that is here, it rests.
+    private func enough() {
+        guard brief, ready, !done, main != nil || !sides.isEmpty else { return }
+        rest(); spare = straight; save(); news(self, .ready)
+    }
     /// The way to the server is open again, or is another one now.
-    func anew() { gate.withLock { if on, !done { halt(main); halt(side); main = nil; side = nil; error = nil; tries = 0; next() } } }
+    func anew() { gate.withLock { if on, !done { rest(); error = nil; tries = 0; next() } } }
 
     /// Someone has signed in again: there is a new line, and the old one is closed.
     func move(_ w: Wire, _ a: @escaping @Sendable () -> URLRequest) { gate.withLock { wire = w; ask = a }; anew() }
@@ -153,24 +189,39 @@ final class StreamFile: @unchecked Sendable {
     private func want(_ at: Int64) {
         on = true
         if done { return }
-        wanted = at; limit = nil
+        wanted = at; brief = false
         guard let m = main else { if again == nil { next() }; return }
         if straight { return }                                             // it comes in its order
-        if at >= m.at, at - m.at < 768 << 10 { return }                    // it is about to come
-        if let s = side, !s.closed, at >= s.at, at < s.end ?? 0 { return }
+        for p in [m] + sides where !p.closed && at >= p.at && at < p.end ?? .max && at - p.at < Self.near { return }          // it is about to come
+        // Whoever opens a song looks here and there in it before the first sound. All that is among what it needs to begin, and already asked for or about to be.
+        if !start.known { return }
+        if let r = start.need.first(where: { $0.contains(at) }), start.need.contains(where: { $0.contains(m.at) }) { aside(at..<r.upperBound); return }
         // Some kinds of file have their contents list at the end: that is fetched on the side, and the song goes on coming.
-        if let t = total, at > m.at, t - at <= 1 << 20 { halt(side); side = pull(at, t, aside: true); return }
+        if let t = total, at > m.at, t - at <= 1 << 20 { aside(at..<t); return }
         halt(m); main = pull(at)
+    }
+    private func aside(_ r: Range<Int64>) {
+        if sides.contains(where: { !$0.closed && r.lowerBound >= $0.at && r.lowerBound < $0.end ?? 0 }) { return }
+        if sides.count > 2 { halt(sides.removeFirst()) }
+        sides.append(pull(r.lowerBound, r.upperBound, aside: true))
     }
     /// With the gate closed: what to fetch next.
     private func next() {
         guard on, !done, main == nil else { return }
-        if straight { main = pull(0); return }
+        if straight { if !(brief && ready) { main = pull(0) }; return }
         if let t = total, have.count >= t { finish(); return }
-        var at = have.hole(wanted ?? 0)
+        if !start.known || brief {
+            if let g = gap { main = pull(g.lowerBound, g.upperBound); return }
+            if !start.known { start.known = true; start.need = [] }         // it cannot be made out: then it comes from the front
+            if brief { if sides.isEmpty { save(); news(self, .ready) }; return }
+        }
+        // Where somebody reads, then what it needs to begin, then the sound to its end, and last what was left out.
+        var at = gap?.lowerBound ?? have.hole(start.sound)
+        if let w = wanted { let h = have.hole(w); if h == w || h >= start.sound { at = h } }
+        if let t = total, at >= t { at = have.hole(start.sound) }
         if let t = total, at >= t { at = have.hole(0) }
-        if let l = limit { guard at < l else { return }; main = pull(at, l); return }
         main = pull(at)
+        for r in start.need where r.lowerBound > at + Self.near { let h = have.hole(r.lowerBound); if h < r.upperBound { aside(h..<r.upperBound) } }
     }
     private func pull(_ at: Int64, _ end: Int64? = nil, aside: Bool = false) -> Pull {
         let p = Pull(self, at, end, aside: aside)
@@ -197,7 +248,7 @@ final class StreamFile: @unchecked Sendable {
         guard !p.closed else { return false }
         if r.statusCode == 416 {                                            // it is not as long as we thought
             let size = r.value(forHTTPHeaderField: "Content-Range").flatMap { $0.split(separator: "/").last }.flatMap { Int64($0) }
-            have = Spans(); total = p.at > 0 ? size.flatMap { $0 > 0 ? $0 : nil } ?? p.at : nil; tag = ""; kind = ""; wanted = nil; ftruncate(fd, 0); gate.broadcast()
+            have = Spans(); start = .unknown; total = p.at > 0 ? size.flatMap { $0 > 0 ? $0 : nil } ?? p.at : nil; tag = ""; kind = ""; wanted = nil; ftruncate(fd, 0); gate.broadcast()
             if p.at == 0 { p.closed = true; if main === p { main = nil }; on = false; error = .odd; gate.broadcast(); news(self, .failed(.odd)) }          // there is nothing in it at all
             return false
         }
@@ -209,12 +260,12 @@ final class StreamFile: @unchecked Sendable {
         } else {
             if p.aside { return false }
             // All of it from the beginning, whatever was asked for: so it is with songs that are made smaller, and with a few servers always.
-            p.at = 0; straight = true; have = Spans()
+            p.at = 0; straight = true; if !spare { have = Spans() }
             total = r.value(forHTTPHeaderField: "Accept-Ranges")?.lowercased() != "none" && r.expectedContentLength > 0 ? r.expectedContentLength : nil
         }
         if !straight {
             // Another file lies there now under the same name: what we have of the old one is worth nothing.
-            if let t = total, t != size || !tag.isEmpty && tag != named { have = Spans(); kind = "" }
+            if let t = total, t != size || !tag.isEmpty && tag != named { have = Spans(); kind = ""; start = .unknown }
             total = size; tag = named
         }
         if let e = error, e.passing { error = nil }
@@ -225,6 +276,8 @@ final class StreamFile: @unchecked Sendable {
         gate.lock()
         guard !p.closed else { gate.unlock(); return }
         let at = p.at
+        // The server has made it a second time, and it came out differently: what is here of the first is worth nothing.
+        if straight, have.run(at) > 0 { var b = [UInt8](repeating: 0, count: Int(min(Int64(d.count), have.run(at)))); if pread(fd, &b, b.count, off_t(at)) != b.count || !d.prefix(b.count).elementsEqual(b) { have = Spans([0..<at]) } }
         gate.unlock()
         // Written with the gate open: only this queue writes.
         let ok = d.withUnsafeBytes { b in
@@ -234,7 +287,7 @@ final class StreamFile: @unchecked Sendable {
         }
         gate.lock(); defer { gate.unlock() }
         guard !p.closed else { return }
-        guard ok else { halt(p); if main === p { main = nil }; error = .answer(507); on = false; gate.broadcast(); news(self, .failed(.answer(507))); return }          // no room left
+        guard ok else { rest(); error = .answer(507); on = false; gate.broadcast(); news(self, .failed(.answer(507))); return }          // no room left
         let first = have.count == 0 || tries > 0 && !straight
         have.add(at..<at + Int64(d.count))
         p.at = at + Int64(d.count); if !straight { tries = 0 }
@@ -246,27 +299,31 @@ final class StreamFile: @unchecked Sendable {
         if have.count - saved > 2 << 20 { save() }
         gate.broadcast()
         if first { news(self, .began) }
-        guard !straight, !p.aside, have.run(p.at) > 0 else { return }
-        halt(p); main = nil; next()                                          // from here on it is here already
+        if !start.known { learn() }
+        enough()
+        guard !straight, main === p, !p.closed else { return }
+        if have.run(p.at) > 0 { halt(p); main = nil; next(); return }       // from here on it is here already
+        // Here begins the cover, and the sound is wanted. What little was asked for besides may still come: a line that is free again is quicker than a new one.
+        if let g = gap, g.lowerBound > p.at, p.end.map({ $0 - p.at > SongStart.probe }) ?? !brief { halt(p); main = nil; next() }
     }
 
     private func over(_ p: Pull, _ e: StreamError?) {
         gate.lock(); defer { gate.unlock() }
         guard !p.closed else { return }
         p.closed = true
-        if p.aside { if side === p { side = nil }; if e == nil { return } } else if main === p { main = nil }
+        if p.aside { sides.removeAll { $0 === p }; if e == nil { if let t = total, have.count >= t { finish() } else { enough(); next() }; return } } else if main === p { main = nil }
         guard let e else {
             if straight {
                 // Its end is where it stopped. A server that gives up in the middle does not say so: then it is far too short. If it ends there every time, that is its end.
                 let n = have.run(0)
-                if n > 0, total.map({ n >= $0 }) ?? (Double(n) > least || n == ended) { total = n; finish() } else { ended = n; tries = max(tries, 1); have = Spans(); ftruncate(fd, 0); retry() }
+                if n > 0, total.map({ n >= $0 }) ?? (Double(n) > least || n == ended) { total = n; finish() } else { ended = n; tries = max(tries, 1); have = Spans(); spare = false; ftruncate(fd, 0); retry() }
             } else {
                 if total == nil, p.end == nil { total = p.at }
                 if let t = total, have.count >= t { finish() } else { next() }
             }
             return
         }
-        if straight { have = Spans(); ftruncate(fd, 0) }                    // begun again from the beginning
+        if straight { have = Spans(); spare = false; ftruncate(fd, 0) }     // begun again from the beginning
         error = e
         save()
         // A server that has been asked with a wrong password too often says no to everybody for a while.
@@ -278,7 +335,7 @@ final class StreamFile: @unchecked Sendable {
     /// With the gate closed: all of it is here.
     private func finish() {
         guard !done, let t = total else { return }
-        halt(main); halt(side); main = nil; side = nil; again?.cancel(); again = nil
+        rest(); again?.cancel(); again = nil
         ftruncate(fd, off_t(t))
         done = true; error = nil; have = Spans([0..<t])
         try? FileManager.default.removeItem(at: map)

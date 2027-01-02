@@ -5,7 +5,7 @@
     check.sh up              start the two test servers and the bad lines in front of them
     check.sh build           compile
     check.sh alone habits    what needs no server
-    check.sh jumps asks reads smaller rough app doors
+    check.sh jumps asks reads smaller rough stubborn ahead app doors
 - `stubborn`: no line at all, songs that are gone, far shorter than said, or replaced by others; signing in again in the middle of a song
     check.sh down            stop everything again
 
@@ -20,6 +20,7 @@
 | reads | every kind of file, compared with Apple's own reader sample by sample; three songs without a gap |
 | smaller | songs made smaller by the server |
 | rough | a line that breaks off, dies and comes back, or is slow |
+| ahead | the start of a song: how little of every kind of file is enough to begin it, with and without a large picture; what is fetched first on each kind of network, for a page and for a finger, and far ahead |
 | app | signing in, favourites without a line, songs kept on the device, signing out |
 | doors | somebody else at the server's address in another network: nothing that opens the server is sent there |
 

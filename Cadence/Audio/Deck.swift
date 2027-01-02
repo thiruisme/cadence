@@ -128,8 +128,8 @@ final class Deck: @unchecked Sendable {
         guard let f = far ?? reach(c, s) else { return fail(c) }
         reading = c; reader = nil
         opening = Opening(cue: c, from: s, wish: wish, far: f)
-        // Here already it is a matter of milliseconds, and what sounds until then may go on for so long.
-        if !f.settled(need), StreamDesk.shared.here(c.url) != nil { f.wait(0.25) { $0.settled(0.4) } }
+        // Here already, or its start is, it is a matter of milliseconds, and what sounds until then may go on for so long.
+        if !f.settled(need), StreamDesk.shared.here(c.url) != nil || s < 1 && StreamDesk.shared.isReady(c.url) { f.wait(0.25) { $0.settled(0.4) } }
         guard !ready() else { return }
         out.put(nil)
         dry = true; say(.dry(c.serial, true))
@@ -171,11 +171,11 @@ final class Deck: @unchecked Sendable {
         wet()
         if on { go() }
     }
-    /// It is told when there is something again, but not how much: so it is looked at now and then until it is enough.
+    /// It is told when there is something again, but not how much: so it is looked at now and then until it is enough, and often while someone waits for the first sound.
     private func look() {
         guard !looking, (opening?.far ?? reader as? FarReader ?? ahead?.far)?.state == .flowing else { return }
         looking = true
-        line.asyncAfter(deadline: .now() + 0.15) { self.looking = false; self.came() }
+        line.asyncAfter(deadline: .now() + (opening == nil ? 0.15 : 0.02)) { self.looking = false; self.came() }
     }
     private func wet() {
         guard dry else { return }

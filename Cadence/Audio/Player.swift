@@ -327,13 +327,34 @@ final class Player {
         }
     }
 
-    /// What is fetched from the servers: this song, the ones after it in their order, and then the first moments of those a swipe can lead to.
+    /// What is fetched from the servers: this song, the next one, and the starts of those a swipe can lead to.
     private func plan() {
-        var all = [current ?? q.current] + (repeatMode == 2 ? [] : (1...3).map(peekTrack))
-        if !unseen { all += [peekTrack(-1), peekGroup(1), peekGroup(-1)] }
-        var urls: [URL] = []
-        for t in all { if let t, t.isServed, let u = t.url, !urls.contains(u) { urls.append(u) } }
-        StreamDesk.shared.plan(urls)
+        func url(_ t: Track?) -> URL? { t.flatMap { $0.isServed ? $0.url : nil } }
+        let on = repeatMode != 2
+        var p = StreamDesk.Plan(now: url(current ?? q.current), next: on ? url(peekTrack(1)) : nil)
+        if on { p.near.append(url(peekTrack(2))) }
+        if !unseen { p.near.append(url(peekTrack(-1))); p.far = [on ? url(peekTrack(3)) : nil, url(peekGroup(1)), url(peekGroup(-1))] }
+        if on { p.after = (1...5).map { url(peekTrack($0)) } }
+        p.before = lately.filter { $0 != current?.id }.prefix(5).map { url(Library.shared.song($0)) }
+        p.settled = settled
+        StreamDesk.shared.plan(p)
+    }
+    /// The songs that were really heard, the last one first. What was only passed by is not among them.
+    @ObservationIgnored private var lately = UserDefaults.standard.stringArray(forKey: "lately") ?? []
+    /// This song has sounded for ten seconds: it is meant, and there is time to fetch more.
+    @ObservationIgnored private var settled = false
+    @ObservationIgnored private var settling: Task<Void, Never>?
+    private func settle() {
+        guard !settled, let heard else { return }
+        settling?.cancel(); settling = nil
+        guard now.seconds >= 10 else {
+            if listenSince > 0 { let left = 10.05 - now.seconds; settling = Task { try? await Task.sleep(for: .seconds(left)); if !Task.isCancelled { listenMark() } } }
+            return
+        }
+        settled = true
+        lately = Array(([heard.id] + lately.filter { $0 != heard.id }).prefix(6))
+        if !Trial.on { UserDefaults.standard.set(lately, forKey: "lately") }
+        plan()
     }
 
     // ---------- Even volume ----------
@@ -553,7 +574,7 @@ final class Player {
     }
     /// All that is open is closed, and the other one made ready.
     private func change(_ toDeck: Bool) {
-        if let d = deck { d.close(); deck = nil; cue = nil; following = nil; StreamDesk.shared.plan([]) }
+        if let d = deck { d.close(); deck = nil; cue = nil; following = nil; StreamDesk.shared.plan(StreamDesk.Plan()) }
         for (_, p) in warm { p.replaceCurrentItem(with: nil) }
         warm = [:]; armed?.stop(); armed = nil
         if let c = clockToken { c.player.removeTimeObserver(c.token); clockToken = nil }
@@ -1026,6 +1047,7 @@ final class Player {
             if !Trial.on { Served.shared.began(heard) }
         }
         listenCheck()
+        settle()
     }
 
     private var listen: Play? {
@@ -1040,7 +1062,7 @@ final class Player {
         note(outcome == "finished" ? outcome : sounding ? "skipped" : "stopped")
         outcome = "skipped"; pulledFrom = nil
         heard = t
-        now = Play(song: t?.id ?? ""); listenSince = 0
+        now = Play(song: t?.id ?? ""); listenSince = 0; settled = false
         guard let t else { return }
         let c = context
         now.how = how; how = ""

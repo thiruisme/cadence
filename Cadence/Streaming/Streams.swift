@@ -86,8 +86,10 @@ final class Streams {
     var keepOnMobile = UserDefaults.standard.bool(forKey: "streamKeepMobile") { didSet { UserDefaults.standard.set(keepOnMobile, forKey: "streamKeepMobile"); wishes(); keepUp() } }
     /// Gigabytes for songs heard lately; 0: as many as there is room for.
     var room = Streams.setting("streamRoom", 4) { didSet { UserDefaults.standard.set(room, forKey: "streamRoom"); wishes() } }
+    /// The next five songs and the last five that were heard are fetched whole.
+    var wide = StreamDesk.Wide(rawValue: Streams.setting("streamWide", 0)) ?? .off { didSet { UserDefaults.standard.set(wide.rawValue, forKey: "streamWide"); wishes() } }
     private func wishes() {
-        StreamDesk.shared.set(StreamDesk.Wishes(free: quality, mobile: mobileQuality, room: room == 0 ? .max : Int64(room) << 30))
+        StreamDesk.shared.set(StreamDesk.Wishes(free: quality, mobile: mobileQuality, room: room == 0 ? .max : Int64(room) << 30, wide: wide))
         Keeper.shared.set(quality: keptQuality, mobile: keepOnMobile)
     }
 
@@ -138,9 +140,9 @@ final class Streams {
         monitor.pathUpdateHandler = { p in
             let new = last != p; last = p
             let w: StreamDesk.Way = p.status != .satisfied ? .none : p.isExpensive || p.isConstrained ? .mobile : .free
-            let spot = Self.spot(p)
+            let spot = Self.spot(p), sparing = p.isConstrained
             let name = "\(w) " + spot + p.availableInterfaces.map(\.name).joined(separator: ",") + p.gateways.map { "\($0)" }.joined(separator: ",")
-            Task { @MainActor in Streams.shared.met(w, name, Self.router(p.gateways), spot, new) }
+            Task { @MainActor in Streams.shared.met(w, name, Self.router(p.gateways), spot, new, sparing: sparing) }
         }
         monitor.start(queue: DispatchQueue(label: "cadence.way", qos: .utility))
         Smart.shared.begin()
@@ -183,7 +185,7 @@ final class Streams {
 
     // ---------- The way there ----------
 
-    func met(_ w: StreamDesk.Way, _ name: String, _ where: String, _ at: String, _ new: Bool) {
+    func met(_ w: StreamDesk.Way, _ name: String, _ where: String, _ at: String, _ new: Bool, sparing: Bool = false) {
         place = `where`; spot = at
         // Whatever comes after no network at all may be another one, even if it looks the same.
         if w == .none { for s in servers { if s.allowed?.path.isEmpty == false { s.allowed = nil }; if s.opened?.path.isEmpty == false { s.opened = nil } } }
@@ -192,12 +194,12 @@ final class Streams {
         let here = at.isEmpty ? "" : Self.sign(at, URL(string: "x:")!)
         if path.isEmpty, here.isEmpty || here != UserDefaults.standard.string(forKey: "streamSpot") { Keeper.shared.callBack() }
         if w != .none { UserDefaults.standard.set(here, forKey: "streamSpot") }
-        guard name != path else { return }
+        guard name != path else { StreamDesk.shared.set(w, sparing: sparing); return }
         let first = path.isEmpty
         path = name
         for s in servers { if let a = s.allowed, a.path.isEmpty { allow(s, a.url); Accounts.write(servers.map(\.account)) } else if let o = s.opened, o.path.isEmpty { open(s, o.url); Accounts.write(servers.map(\.account)) } }          // signed in before anybody had said which network this is
         if way != w { way = w; moved?() }
-        StreamDesk.shared.set(w)
+        StreamDesk.shared.set(w, sparing: sparing)
         guard w != .none else { for s in servers { if let v = StreamDesk.shared.service(s.id)?.wire, v.base.scheme != "https" { s.round += 1; s.choosing = nil; v.settle(false) } }; return }
         Task { await StreamCovers.shared.again() }
         for s in servers { Task { await choose(s); if !first { StreamDesk.shared.again() }; if isThere(s) { refresh(s); send(s.id) } } }
@@ -525,6 +527,12 @@ final class Streams {
     /// What was heard lately and is still here is let go of.
     func forgetPassing() { Task { await Task.detached { StreamDesk.shared.store.clear() }.value; arrivals += 1 } }
     func isKept(_ account: String, _ song: String) -> Bool { !keptSet.isEmpty && names(account, song).contains(where: keptSet.contains) }
+    /// A song that is to stay and is still on its way: how much of it has come. Nil: it is here, or nobody wants it, or it could not be had.
+    func coming(_ account: String, _ song: String) -> Double? {
+        let jobs = names(account, song).filter(keptSet.contains).map { $0.split(separator: "/", maxSplits: 1).map(String.init) }.filter { $0.count == 2 }.map { Keeper.Job(account: $0[0], song: $0[1]) }
+        guard !jobs.isEmpty, !jobs.contains(where: { StreamDesk.shared.store.isKept($0.account, $0.song) }), !jobs.allSatisfy(Keeper.shared.isLost) else { return nil }
+        return jobs.map(Keeper.shared.part).max()
+    }
     func isKept(list: String, _ account: String) -> Bool { kept.lists.contains(account + "/" + list) }
     /// These songs are to be there without a network, or no longer.
     func keep(_ songs: [(account: String, song: String)], _ on: Bool) {

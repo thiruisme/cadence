@@ -53,13 +53,13 @@ final class SongFile: Sounding {
     private var main: Opened, jumped: Opened?          // jumped: opened in the middle, because what is before it has not come yet
     private var at: AVAudioFramePosition = 0, placed = true
 
-    /// `seconds`: how long the song is said to be. Only used for an MP3 that does not say it itself: to count, all of it would have to be read.
+    /// `seconds`: how long the song is said to be. Only used for an MP3 that does not say it itself: to count, all of it would have to be read. Where such a one ends is known when it ends.
     init(_ source: ByteSource, seconds: Double? = nil) throws {
         self.source = source
         plan = try Plan(source)
-        main = try Opened(Whole(source), source.kind, nil)
+        main = try Opened(plan?.bare() ?? Whole(source), source.kind, nil)
         processingFormat = main.format
-        length = try plan?.uncounted == true && seconds ?? 0 > 0 ? Int64(seconds! * main.format.sampleRate) : main.frames()
+        length = try plan?.counted ?? (plan?.uncounted == true && seconds ?? 0 > 0 ? Int64(seconds! * main.format.sampleRate) : main.frames())
     }
 
     /// Only a wish until something is read: nothing is fetched for it.
@@ -80,7 +80,7 @@ final class SongFile: Sounding {
 
     func read(into b: AVAudioPCMBuffer, frameCount: AVAudioFrameCount) throws {
         b.frameLength = 0; try place()
-        let most = min(frameCount, b.frameCapacity, jumped?.about == true ? .max : AVAudioFrameCount(clamping: max(0, length - at)))          // where it is not known to the sample where we are, the song itself says when it ends
+        let most = min(frameCount, b.frameCapacity, jumped.map(\.about) ?? (plan?.isLoose == true) ? .max : AVAudioFrameCount(clamping: max(0, length - at)))          // where it is not known to the sample where we are or how long it is, the song itself says when it ends
         let n = try (jumped ?? main).read(b, most)
         b.frameLength = n; at += Int64(n)
     }
@@ -173,7 +173,10 @@ final class SongFile: Sounding {
     private final class Plan {
         private enum Kind { case flac(info: Data, block: Int), mp3(per: Int, step: Double, toc: [UInt8]?, bytes: Int64, frames: Int64, head: UInt32, late: Int64) }
         private let source: ByteSource, kind: Kind, start: Int64          // start: where the sound begins
+        private var words: [Range<Int64>] = [], large = false            // a FLAC's own few words, and whether there is a picture among them that takes long to come
         private(set) var uncounted = false                               // an MP3 without a word on its length
+        private(set) var counted: Int64?                                 // one that names its frames and not its bytes: Apple's reader would count them all the same
+        var isLoose: Bool { uncounted || counted != nil }
 
         private static func bytes(_ s: ByteSource, _ at: Int64, _ n: Int) throws -> [UInt8] {
             let n = max(0, min(n, Int(s.size - at))); var b = [UInt8](repeating: 0, count: n), got = 0
@@ -194,7 +197,8 @@ final class SongFile: Sounding {
                 let info = Data(b[8...]), least = Int(b[8]) << 8 | Int(b[9]), most = Int(b[10]) << 8 | Int(b[11])
                 while true {
                     let h = try Self.bytes(s, at, 4); guard h.count == 4 else { return nil }
-                    at += 4 + Self.number(h[1...3]); if h[0] & 0x80 != 0 { break }
+                    let n = 4 + Self.number(h[1...3]); if h[0] & 0x7f == 6, n > SongStart.large { large = true } else { words.append(at..<at + n) }
+                    at += n; if h[0] & 0x80 != 0 { break }
                 }
                 guard least == most, least > 0 else { return nil }
                 kind = .flac(info: info, block: least)
@@ -209,18 +213,27 @@ final class SongFile: Sounding {
                     if flags & 1 != 0 { frames = Self.number(b[p..<p + 4]); p += 4 }
                     if flags & 2 != 0 { all = min(all, Self.number(b[p..<p + 4])); p += 4 }
                     if flags & 4 != 0, tag == "Xing", p + 100 <= b.count { toc = Array(b[p..<p + 100]) }
-                    if tag == "Info" { head += Int64(f.bytes) }
+                    // A server that makes it as it goes writes this at the beginning and cannot know yet how long it will be.
+                    if frames == 0 { uncounted = true; toc = nil } else if flags & 2 == 0 { counted = frames * Int64(f.samples) }
+                    if tag == "Info" || uncounted { head += Int64(f.bytes) }
                     // The silence its encoder put in front, which is cut off when the song is read from the start.
                     if x + 144 <= b.count, b[(x + 120)..<(x + 124)].elementsEqual("LAME".utf8) || b[(x + 120)..<(x + 123)].elementsEqual("Lav".utf8) { late = Int64(b[x + 141]) << 4 | Int64(b[x + 142] >> 4) }
                 } else if b.count >= i + 40, b[(i + 36)..<(i + 40)].elementsEqual("VBRI".utf8) { return nil } else { uncounted = true }
                 // Of equal frames the place of each is known; of others only about, from the table of a hundred places that is in front.
-                if tag == "Xing", toc == nil || frames == 0 { return nil }
+                if tag == "Xing", toc == nil, !uncounted { return nil }
                 kind = .mp3(per: f.samples, step: Double(f.samples / 8 * f.rate) / Double(f.hertz), toc: toc, bytes: all, frames: frames, head: Self.fixed(b, i), late: late); at = head
             default: return nil
             }
             start = at
         }
 
+        /// The song without its picture: Apple's reader would read all of that before the first sound.
+        func bare() throws -> Whole? {
+            guard large, words.reduce(0, { $0 + $1.upperBound - $1.lowerBound }) < 4 << 20 else { return nil }
+            var head = Data("fLaC".utf8)
+            for (i, w) in words.enumerated() { var b = try Self.bytes(source, w.lowerBound, Int(w.upperBound - w.lowerBound)); guard b.count == w.count else { return nil }; b[0] = b[0] & 0x7f | (i == words.count - 1 ? 0x80 : 0); head += b }
+            return Part(source, head: head, from: start)
+        }
         /// How much is read before a place, so that it sounds as if it had been read from the start on.
         var lead: Int64 { if case .mp3(let per, _, _, _, _, _, _) = kind { Int64(per) * 12 } else { 0 } }
         /// Whether a jump lands only near the moment that was meant: in an MP3 whose frames are not all of one size.

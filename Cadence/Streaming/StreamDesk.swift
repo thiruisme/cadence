@@ -1,8 +1,16 @@
 // StreamDesk — where the player goes for a song of a server. It is asked with an address of our own, "cadence-song://<account>/<song>",
 // which stays the same wherever the bytes happen to be, and answers with a file on this device or with one that is filling.
 //
-// Any thread may ask. Which songs are fetched, and in which order, follows from what the player says it will play (`plan`):
-// the song that plays, then the whole of the next, then the first moments of those a swipe can lead to.
+// Any thread may ask. Which songs are fetched, and in which order, follows from what the player says it will play (`plan`), from what is
+// on the screen (`watch`) and from where a finger comes down (`touch`). One after the other, each at full speed, and then the line rests:
+//
+//   1  the song that plays, whole; if its start is here already, not before it has played for two seconds: many a song is left sooner
+//   2  the starts of those a swipe can lead to, the next one first      a start: the index and ten seconds of sound (SongStart)
+//   3  the starts of the songs on an open page                          not over a phone network
+//   4  the next song, whole
+//   5  if it is wished for: the next five, and the last five that were heard, whole
+//
+// The start of a song under a finger is fetched beside all that.
 
 import AVFoundation
 import Foundation
@@ -14,14 +22,24 @@ final class StreamDesk: @unchecked Sendable {
 
     /// How we are connected.
     enum Way: Int, Sendable { case none, mobile, free }
-    struct Wishes: Sendable, Equatable { var free = Quality.original, mobile = Quality.high, room: Int64 = 4 << 30 }
+    struct Wishes: Sendable, Equatable { var free = Quality.original, mobile = Quality.high, room: Int64 = 4 << 30, wide = Wide.off }
+    /// Whether whole songs are fetched far ahead, and over which networks.
+    enum Wide: Int, Sendable, CaseIterable { case off, free, always }
+    /// What will be played, as far as one can know. Songs that are this device's own are left out.
+    struct Plan: Sendable, Equatable {
+        var now: URL?, next: URL?
+        var near: [URL?] = []                     // what a swipe can lead to besides the next one: these over a phone network too
+        var far: [URL?] = []                      // and these not
+        var after: [URL?] = [], before: [URL?] = []          // for fetching far ahead: what comes, in its order, and what was heard, the last one first
+        var settled = true                        // the song has played for a while: now there is time for that
+    }
 
     let store = SongStore(passing: StreamPlaces.caches.appending(path: "Songs"), lasting: StreamPlaces.data.appending(path: "Songs"))
     /// Every file somebody still reads from, so that there are never two of the same song; `files` are those we hold on to ourselves.
     private struct Weak { weak var file: StreamFile? }
     private struct State {
         var services: [String: any MusicService] = [:], songs: [String: [String: RemoteSong]] = [:]
-        var files: [SongStore.Name: StreamFile] = [:], live: [SongStore.Name: Weak] = [:], plan: [URL] = [], fails: [URL: Int] = [:], way = Way.free, wishes = Wishes()
+        var files: [SongStore.Name: StreamFile] = [:], live: [SongStore.Name: Weak] = [:], plan = Plan(), page: [URL] = [], touched: URL?, touches = 0, began = ContinuousClock.now, fails: [URL: Int] = [:], way = Way.free, sparing = false, wishes = Wishes()
         var news: (@Sendable (URL, StreamFile.News) -> Void)?
         var same: [URL: [URL]] = [:], away: Set<String> = [], odd = Set(UserDefaults.standard.stringArray(forKey: "streamOdd") ?? [])
     }
@@ -69,10 +87,31 @@ final class StreamDesk: @unchecked Sendable {
     func service(_ account: String) -> (any MusicService)? { state.withLock { $0.services[account] } }
     func song(_ account: String, _ id: String) -> RemoteSong? { state.withLock { $0.songs[account]?[id] } }
     var way: Way { state.withLock { $0.way } }
-    func set(_ w: Way) { let was = state.withLock { s in defer { s.way = w }; return s.way }; if was != w { again(); line.async { self.drive() } } }
-    func set(_ w: Wishes) { state.withLock { $0.wishes = w }; line.async { self.makeRoom() } }
-    /// The song that plays and the next one stay, however little room there is: else they would be fetched again and again.
-    private func makeRoom() { let (most, near) = state.withLock { ($0.wishes.room, Array($0.plan.prefix(2))) }; store.shrink(to: most, but: near.compactMap { Self.parts(place($0)) }) }
+    /// `sparing`: the system has been asked to use little data.
+    func set(_ w: Way, sparing: Bool = false) {
+        let was = state.withLock { s in defer { s.way = w; s.sparing = sparing }; return (s.way, s.sparing) }
+        if was.0 != w { again() }
+        if was != (w, sparing) { line.async { self.drive() } }
+    }
+    func set(_ w: Wishes) { let was = state.withLock { s in defer { s.wishes = w }; return s.wishes }; line.async { self.makeRoom(); if was != w { self.drive() } } }
+    /// The song that plays and the next one stay, however little room there is: else they would be fetched again and again. Those that are fetched far ahead stay within half the room.
+    private func makeRoom() {
+        let (most, plan) = state.withLock { ($0.wishes.room, $0.plan) }
+        store.shrink(to: most, but: ([plan.now, plan.next].compactMap(\.self) + wide()).compactMap { Self.parts(place($0)) })
+    }
+    /// The songs that are to be here whole, far ahead and behind, as many as half the room holds.
+    private func wide() -> [URL] {
+        let (plan, way, sparing, wishes) = state.withLock { ($0.plan, $0.way, $0.sparing, $0.wishes) }
+        guard !sparing, wishes.wide == .always && way != .none || wishes.wide == .free && way == .free else { return [] }
+        var left = wishes.room / 2, out: [URL] = []
+        for u in (plan.after + plan.before).compactMap(\.self) where u != plan.now && u != plan.next && !out.contains(u) {
+            guard let (a, id) = Self.parts(place(u)), let s = song(a, id) else { continue }
+            if !store.isKept(a, id) { left -= store.size(a, id) > 0 ? store.size(a, id) : Keeper.size(s, way == .mobile ? wishes.mobile : wishes.free) }
+            if left < 0 { break }
+            out.append(u)
+        }
+        return out
+    }
     /// Is told of what happens to the songs that are on their way. On any thread.
     func onNews(_ f: @escaping @Sendable (URL, StreamFile.News) -> Void) { state.withLock { $0.news = f } }
 
@@ -188,25 +227,76 @@ final class StreamDesk: @unchecked Sendable {
 
     // ---------- In which order ----------
 
-    /// What will be played, as far as one can know: the song that plays, the next one, and then those it could also be.
-    func plan(_ urls: [URL]) {
-        let ours = urls.filter(Self.isOurs)
-        let same = state.withLock { st in defer { st.plan = ours }; return st.plan == ours }
+    func plan(_ p: Plan) {
+        var p = p
+        func ours(_ u: URL?) -> URL? { u.flatMap { Self.isOurs($0) ? $0 : nil } }
+        p.now = ours(p.now); p.next = ours(p.next); p.near = p.near.map(ours).filter { $0 != nil }; p.far = p.far.map(ours).filter { $0 != nil }; p.after = p.after.map(ours).filter { $0 != nil }; p.before = p.before.map(ours).filter { $0 != nil }
+        let same = state.withLock { [p] st in defer { st.plan = p }; if st.plan.now != p.now { st.began = .now }; return st.plan == p }
         if !same { line.async { self.drive() } }
     }
+    /// The song that plays, the next one, and then those it could also be.
+    func plan(_ urls: [URL]) { plan(Plan(now: urls.first, next: urls.count > 1 ? urls[1] : nil, far: urls.dropFirst(2).map { $0 })) }
+    /// The songs that can be seen on a page that stands still, the likeliest first. None: it has been left.
+    func watch(_ urls: [URL]) {
+        let urls = Array(urls.filter(Self.isOurs).prefix(12))
+        let same = state.withLock { st in defer { st.page = urls }; return st.page == urls }
+        if !same { line.async { self.drive() } }
+    }
+    /// A finger has come down on a song: most likely it is wanted in a tenth of a second. Nil: it was not meant.
+    func touch(_ u: URL?) {
+        let u = u.flatMap { Self.isOurs($0) ? $0 : nil }
+        let n = state.withLock { st -> Int? in guard u != nil || st.touched != nil else { return nil }; st.touched = u; st.touches += 1; return st.touches }
+        guard let n else { return }
+        line.async { self.drive() }
+        // Whoever taps it plays it, and then it is in the plan. If not, that was all.
+        if u != nil { line.asyncAfter(deadline: .now() + 4) { if self.state.withLock({ st in guard st.touches == n else { return false }; st.touched = nil; return true }) { self.drive() } } }
+    }
+    /// It can begin at once.
+    func isReady(_ u: URL) -> Bool { here(u) != nil || under(place(u))?.isReady == true }
+    /// Its file, if there is one already.
+    private func under(_ u: URL) -> StreamFile? {
+        guard let (a, s) = Self.parts(u) else { return nil }
+        let all = state.withLock { st in Quality.allCases.compactMap { st.live[.init(account: a, song: s, quality: $0)]?.file } }
+        return all.first { !$0.isWhole }
+    }
+
+    private static let pause = Duration.seconds(2)
+    /// It has not failed before.
+    private func hopeful(_ u: URL) -> Bool { state.withLock { $0.fails[u, default: 0] < 2 } }
+
     private func drive() {
-        let (plan, way) = state.withLock { ($0.plan, $0.way) }
-        var going = false, keep: [ObjectIdentifier] = []
-        for (i, u) in plan.enumerated() {
-            if i < 2, let (a, s) = Self.parts(place(u)), let w = store.whole(a, s) { store.used(.init(account: a, song: s, quality: w.quality)) }
-            guard here(u) == nil else { continue }
-            let p = place(u); guard state.withLock({ $0.fails[p, default: 0] }) < 2 else { continue }
-            if i > 1, way != .free { break }                                // on a phone network nothing is fetched on the chance
+        let s = state.withLock { (plan: $0.plan, page: $0.page, touched: $0.touched, way: $0.way, sparing: $0.sparing, wishes: $0.wishes, began: $0.began) }
+        enum Kind { case whole, start, page, wide }
+        var jobs: [(u: URL, kind: Kind)] = [], keep: [ObjectIdentifier] = [], going = false
+        func add(_ u: URL?, _ k: Kind) { if let u, !jobs.contains(where: { $0.u == u && ($0.kind == k || $0.kind == .whole) }) { jobs.append((u, k)) } }
+        let young = Self.pause - s.began.duration(to: .now), passing = young > .zero && s.plan.now.map { here($0) == nil && under(place($0))?.isReady == true } == true
+        if passing { line.asyncAfter(deadline: .now() + Double(young.components.attoseconds) / 1e18 + Double(young.components.seconds) + 0.02) { self.drive() } }
+        add(s.plan.now, passing ? .start : .whole)
+        if s.way != .none, !s.sparing {
+            add(s.plan.next, .start); for u in s.plan.near { add(u, .start) }
+            if s.way == .free { for u in s.plan.far { add(u, .start) }; if s.wishes.free == .original { for u in s.page { add(u, .page) } } }          // a server is not made to turn a whole page into MP3
+        }
+        if !passing { add(s.plan.next, .whole) }
+        // Not where the device is nearly full: what is fetched would be thrown away again.
+        let far = passing || !s.plan.settled ? [] : wide(), free = far.isEmpty ? 0 : (try? store.passing.resourceValues(forKeys: [.volumeAvailableCapacityKey]).volumeAvailableCapacity).map(Int64.init) ?? .max
+        if free > 2 << 30 { for u in far { add(u, .wide) } }
+
+        if let u = s.touched, here(u) == nil, hopeful(place(u)), let f = file(u) { keep.append(ObjectIdentifier(f)); if !f.isReady, u != s.plan.now { f.fetch(true, brief: true) } }
+        for (u, kind) in jobs {
+            let p = place(u)
+            if kind == .whole, let (a, s) = Self.parts(p), let w = store.whole(a, s) { store.used(.init(account: a, song: s, quality: w.quality)) }
+            guard here(u) == nil, hopeful(p) else { continue }
+            let brief = kind == .start || kind == .page
+            // One that can only be opened when it is all there has no start: on a page, or over a phone network, it is left.
+            if brief, kind == .page || s.way != .free, let (a, id) = Self.parts(p), let x = song(a, id), SongStart.takesAll(x.kind) { continue }
+            // After the one that is under way the others wait, as far as they have come.
+            if going { if let f = under(p), !keep.contains(ObjectIdentifier(f)) { keep.append(ObjectIdentifier(f)); if !f.isAwaited { f.fetch(false) } }; continue }
             guard let f = file(u) else { continue }
-            keep.append(ObjectIdentifier(f))
-            if going { if !f.isAwaited { f.fetch(false) }; continue }
-            f.fetch(true, most: i < 2 ? nil : 640 << 10)
-            if i < 2 { going = !f.isWhole }
+            let held = keep.contains(ObjectIdentifier(f)); if !held { keep.append(ObjectIdentifier(f)) }
+            if brief, f.isReady { continue }
+            f.fetch(true, brief: brief)
+            // A server that does not answer does not hold up what another one has.
+            going = brief ? !f.isReady && f.fault == nil : !f.isWhole
         }
         // Whatever nobody wants any more is left as far as it has come.
         let old = state.withLock { [keep] st in let o = st.files.filter { !keep.contains(ObjectIdentifier($0.value)) }; for n in o.keys { st.files[n] = nil }; return Array(o.values) }
@@ -218,7 +308,10 @@ final class StreamDesk: @unchecked Sendable {
         let old = state.withLock { st in
             let o = st.files.filter { $0.key.account == account }
             for n in o.keys { st.files[n] = nil }
-            st.services[account] = nil; st.songs[account] = nil; st.away.remove(account); st.plan.removeAll { Self.parts($0)?.account == account }
+            st.services[account] = nil; st.songs[account] = nil; st.away.remove(account); 
+            func gone(_ u: URL?) -> Bool { u.flatMap(Self.parts)?.account == account }
+            if gone(st.plan.now) { st.plan.now = nil }; if gone(st.plan.next) { st.plan.next = nil }; if gone(st.touched) { st.touched = nil }
+            for k in [\Plan.near, \.far, \.after, \.before] { st.plan[keyPath: k].removeAll(where: gone) }; st.page.removeAll(where: gone)
             return Array(o.values)
         }
         for f in old { f.fetch(false) }
