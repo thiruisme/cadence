@@ -199,6 +199,13 @@ Tamil and Japanese titles can be typed in Latin letters: `mazhai` finds மழ�
 ## What is new
 
 <details>
+<summary><b>1.4.1</b>, 2 January 2027</summary>
+
+- 3 fixes for servers that send impossible numbers
+
+</details>
+
+<details>
 <summary><b>1.4</b>, 2 January 2027</summary>
 
 - Songs from a server start sooner

@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.4.1 (2 January 2027)
+
+### Fixed
+
+- Cadence could quit when a music server sent a size, length, date or track number that is not possible. Such a number is now left out and the song plays.
+- Once such a number was saved in the list of songs, Cadence could quit at every start.
+- A song whose server gave a wrong total size was asked for over and over and never arrived whole.
+
 ## 1.4 (2 January 2027)
 
 ### New
