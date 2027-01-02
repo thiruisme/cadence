@@ -427,6 +427,32 @@ if what == "doors" { for h in hosts where env["ONLY"].map({ $0 == h.name }) ?? t
     check(led.count == 2 && led.allSatisfy { $0.url.absoluteString == "http://localhost:\(straight)" && $0.kind == h.name }, "led to another host: asked first, \(led.map(\.url.absoluteString))")
     line(h.bad, "lead=2"); let near = try? await Finder.look("http://127.0.0.1:\(h.bad)"); check(near?.url.absoluteString == "http://127.0.0.1:\(straight)", "led to another port of the same one: followed"); line(h.bad, "clear=1&lead=0")
 }
+/// A server whose numbers no song can have: nothing ends the app, and what can be played is played. `CASE=` runs one of them.
+@MainActor func odd(_ h: Host) async {
+    func on(_ c: String) -> Bool { env["CASE"].map { $0 == c } ?? true }
+    let r = h.all.songs.first { $0.kind == "flac" && $0.duration > 20 }!, u = StreamDesk.url(h.name, r.id), name = SongStore.Name(account: h.name, song: r.id), file = original(r)!, most = Int64.max
+    var a = h.account; a.addresses = [URL(string: "http://127.0.0.1:\(h.bad)")!]; let s = Services.of(h.name)!.init(a, h.secret); desk.set(h.name, s)
+    line(h.bad, "clear=1&rate=0&cut=0&lag=0&down=0&fake=0&need=0&gone=0&short=0&odd=0")
+    if on("song") { var x = r; x.size = most; x.duration = 1e300; x.bitRate = .max; x.track = .max; x.disc = .min; x.year = .max; x.added = 1e300; check(x.size == 0 && x.duration == 0 && x.bitRate == 0 && x.track == 0 && x.disc == 0 && x.year == 0 && x.added == 0, "numbers no song can have count as not said"); x = r; x.size = -1; x.duration = .nan; check(x.size == 0 && x.duration == 0, "nor can they be less than nothing, or no number") }
+    if on("dates") { check(["9999999999999999999", "9999999999999-01-01T00", "2026-99999999999-01T0", "1999999999999999-1-1T"].allSatisfy { seconds($0) == 0 } && seconds("2026-12-31T19:47:15+9223372036854775807:00") < 1e11 && abs(seconds("2026-12-31T19:47:15+05:30") - 1_798_726_635) < 1, "dates that are none") }
+    if on("words") { check([1e300, .infinity, .nan, -1e300].allSatisfy { clock($0).count == 10 } && clock(83.45) == "[01:23.45]", "the time of a line of the lyrics") }
+    if on("count") { line(h.bad, "odd=\(most)"); let c = try? await s.catalogue(nil) { _ in }; check(h.name != "jellyfin" || c?.songs.isEmpty == true, "it has more songs than there can be, and shows none"); line(h.bad, "odd=0") }
+    if on("list") { var c = Catalogue(); c.songs = [RemoteSong(id: "x", track: .max, disc: .max, duration: 1e300, added: 1e11, kind: "flac", size: most, bitRate: .max)]; CatalogueFile.write(c, "odd"); let x = CatalogueFile.read("odd")?.songs.first; check(x?.id == "x" && x?.size == 0 && x?.duration == 0 && x?.bitRate == 0 && x?.disc == 0, "a list that an older version wrote down") }
+    if on("long") { desk.set(StreamDesk.Wishes(free: .high, mobile: .high, room: .max)); var x = r; x.duration = 1e300; x.bitRate = 2000; desk.set(h.name, songs: [x]); let f = desk.file(u); check(f != nil && f!.length < 1 << 41, "a song without an end, made smaller"); desk.set(h.name, songs: h.all.songs); desk.set(StreamDesk.Wishes(free: .original, mobile: .high, room: .max)); desk.forget(h.name); desk.set(h.name, s); desk.set(h.name, songs: h.all.songs) }
+    if on("large") { let f = StreamFile(.init(account: h.name, song: "large"), duration: 1, guess: most, least: 0, straight: true, store: desk.store, wire: s.wire, ask: { s.sound(r, .original).request }) { _, _ in }; check(f?.isReady == false, "one that comes straight and is as large as a number can be") }
+    if on("left") {          // what an older version had begun
+        struct Map: Codable { var spans: [Int64], total: Int64?, tag: String, kind: String }
+        let part = desk.store.place(name); try! Data(contentsOf: file).prefix(5000).write(to: part.appendingPathExtension("part")); try! PropertyListEncoder().encode(Map(spans: [0, 5000], total: most, tag: "", kind: r.kind)).write(to: part.appendingPathExtension("map"))
+        let x = pcm(desk.bytes(u), at: 12, length: r.duration, most: 20_000); check((x?.samples.count ?? 0) > 20_000, "one that was begun and was said to be endless is played from its middle"); desk.plan([u]); await until(10) { desk.here(u) != nil }; check(same(desk.here(u), file), "and comes whole"); desk.plan([]); desk.store.drop(name); await rest(0.3)
+    }
+    if on("range") { for n in [most, most - 20, 1 << 62, 0] {
+        desk.forget(h.name); desk.set(h.name, s); desk.set(h.name, songs: h.all.songs); desk.store.drop(name); line(h.bad, "clear=1&odd=\(n)")
+        let x = pcm(desk.bytes(u), at: 12, length: r.duration, most: 20_000); desk.plan([u]); await until(10) { desk.here(u) != nil }
+        let asked = line(h.bad, "odd=0").filter { $0.contains("/rest/stream") || $0.contains("/Audio/") }.count
+        check((x?.samples.count ?? 0) > 20_000 && same(desk.here(u), file) && asked < 12, "said to be \(n) bytes long: played from its middle (\(x?.samples.count ?? 0)), here whole \(same(desk.here(u), file)), \(asked) questions"); desk.plan([])
+    } }
+}
+if what == "odd" { for h in hosts where env["ONLY"].map({ $0 == h.name }) ?? true { print("a server that says nonsense:", h.name); await odd(h) }; finish() }
 if what == "once" { for h in hosts where env["ONLY"].map({ $0 == h.name }) ?? true { await once(h) }; finish() }
 /// The song that plays is to stay: it comes once, by being played, and by itself only when that will not do.
 @MainActor func once(_ h: Host) async {

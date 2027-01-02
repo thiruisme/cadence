@@ -40,7 +40,7 @@ enum CatalogueFile {
                 return true
             }
             func text(_ i: Int) -> String { f[i].isEmpty ? "" : String(decoding: UnsafeBufferPointer(rebasing: b[f[i]]), as: UTF8.self) }
-            func whole(_ i: Int) -> Int { var n = 0, minus = false; for k in f[i] { if b[k] == 45 { minus = true } else { n = n &* 10 &+ Int(b[k]) - 48 } }; return minus ? -n : n }
+            func whole(_ i: Int) -> Int { var n = 0, minus = false; for k in f[i] { if b[k] == 45 { minus = true } else { n = n &* 10 &+ Int(b[k]) &- 48 } }; return minus ? 0 &- n : n }
             guard next(), text(0) == version else { return nil }
             // Without its lists the songs are still there; without a mark all of it is asked for again.
             if let r = (try? Data(contentsOf: more(id))).flatMap({ try? JSONDecoder().decode(Rest.self, from: $0) }) { c.lists = r.lists; c.loved = r.loved; c.mark = r.mark; c.asked = r.asked }

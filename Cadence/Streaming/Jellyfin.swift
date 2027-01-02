@@ -98,7 +98,7 @@ struct Jellyfin: MusicService {
             var q = Self.songs + [("startIndex", "\(at)"), ("limit", "\(Self.most)"), ("enableTotalRecordCount", at == 0 ? "true" : "false")]
             if let since { q.append(("minDateLastSaved", stamp(since))) }
             let p = try await page(q)
-            if at == 0 { total = p.TotalRecordCount ?? 0; out.reserveCapacity(total) }
+            if at == 0 { total = p.TotalRecordCount ?? 0; out.reserveCapacity(max(0, min(total, 100_000))) }
             for i in p.Items where seen.insert(i.Id).inserted { out.append(i.song) }
             guard !p.Items.isEmpty else { break }
             at += p.Items.count

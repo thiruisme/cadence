@@ -67,13 +67,13 @@ final class StreamFile: @unchecked Sendable {
 
     /// `guess`: how long it will be, for as long as nobody says; if it ends before `least`, it may have been cut off. `straight`: the server makes it as it goes.
     init?(_ n: SongStore.Name, duration d: Double, kind k: String = "", guess g: Int64, least l: Double, straight s: Bool, store st: SongStore, wire w: Wire, ask a: @escaping @Sendable () -> URLRequest, news t: @escaping @Sendable (StreamFile, News) -> Void) {
-        name = n; duration = d; said = k; guess = max(1, g); least = l; straight = s; store = st; wire = w; ask = a; news = t
+        name = n; duration = d; said = k; guess = max(1, min(g, RemoteSong.largest)); least = l; straight = s; store = st; wire = w; ask = a; news = t
         let p = st.place(n)
         part = p.appendingPathExtension("part"); map = p.appendingPathExtension("map")
         fd = open(part.path(percentEncoded: false), O_RDWR | O_CREAT, 0o644)
         guard fd >= 0 else { return nil }
         if let m = try? PropertyListDecoder().decode(Map.self, from: Data(contentsOf: map)), !s {
-            have = Spans(stride(from: 0, to: m.spans.count - 1, by: 2).map { m.spans[$0]..<max(m.spans[$0], m.spans[$0 + 1]) }); total = m.total; tag = m.tag; kind = m.kind
+            have = Spans(stride(from: 0, to: m.spans.count - 1, by: 2).map { m.spans[$0]..<max(m.spans[$0], m.spans[$0 + 1]) }); total = Self.sane(m.total); tag = m.tag; kind = m.kind
             saved = have.count
             if lseek(fd, 0, SEEK_END) < have.all.last?.upperBound ?? 0 { have = Spans(); total = nil; tag = ""; kind = "" }          // the system has taken the one and left the other
         } else { ftruncate(fd, 0) }
@@ -82,6 +82,8 @@ final class StreamFile: @unchecked Sendable {
     }
     deinit { store.hold(name, false); close(fd) }
 
+    /// How long the server says it is. What no song can be counts as not said.
+    private static func sane(_ n: Int64?) -> Int64? { n.flatMap { $0 > 0 && $0 <= RemoteSong.largest ? $0 : nil } }
     private struct Map: Codable { var spans: [Int64], total: Int64?, tag: String, kind: String }
     /// With the gate closed.
     private func save() {
@@ -248,7 +250,7 @@ final class StreamFile: @unchecked Sendable {
         guard !p.closed else { return false }
         if r.statusCode == 416 {                                            // it is not as long as we thought
             let size = r.value(forHTTPHeaderField: "Content-Range").flatMap { $0.split(separator: "/").last }.flatMap { Int64($0) }
-            have = Spans(); start = .unknown; total = p.at > 0 ? size.flatMap { $0 > 0 ? $0 : nil } ?? p.at : nil; tag = ""; kind = ""; wanted = nil; ftruncate(fd, 0); gate.broadcast()
+            have = Spans(); start = .unknown; total = p.at > 0 ? Self.sane(size) ?? p.at : nil; tag = ""; kind = ""; wanted = nil; ftruncate(fd, 0); gate.broadcast()
             if p.at == 0 { p.closed = true; if main === p { main = nil }; on = false; error = .odd; gate.broadcast(); news(self, .failed(.odd)) }          // there is nothing in it at all
             return false
         }
@@ -256,17 +258,17 @@ final class StreamFile: @unchecked Sendable {
         var size: Int64?
         if r.statusCode == 206, let s = r.value(forHTTPHeaderField: "Content-Range"), let m = s.wholeMatch(of: /bytes (\d+)-\d+\/(\d+|\*)/) {
             guard Int64(m.1) == p.at else { return false }
-            size = Int64(m.2)
+            size = Self.sane(Int64(m.2))
         } else {
             if p.aside { return false }
             // All of it from the beginning, whatever was asked for: so it is with songs that are made smaller, and with a few servers always.
             p.at = 0; straight = true; if !spare { have = Spans() }
-            total = r.value(forHTTPHeaderField: "Accept-Ranges")?.lowercased() != "none" && r.expectedContentLength > 0 ? r.expectedContentLength : nil
+            total = r.value(forHTTPHeaderField: "Accept-Ranges")?.lowercased() != "none" ? Self.sane(r.expectedContentLength) : nil
         }
         if !straight {
             // Another file lies there now under the same name: what we have of the old one is worth nothing.
-            if let t = total, t != size || !tag.isEmpty && tag != named { have = Spans(); kind = ""; start = .unknown }
-            total = size; tag = named
+            if let t = total, size.map({ $0 != t }) ?? false || !tag.isEmpty && tag != named { have = Spans(); kind = ""; start = .unknown; total = nil }
+            total = size ?? total; tag = named
         }
         if let e = error, e.passing { error = nil }
         return true

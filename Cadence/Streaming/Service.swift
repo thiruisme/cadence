@@ -50,15 +50,19 @@ extension Account {
 
 struct Secret: Codable, Sendable, Equatable { var token: String, salt = "" }
 
-/// A song as the server describes it.
+/// A song as the server describes it. A number that no song can have counts as not said, wherever it comes from: everything after this may calculate with them.
 struct RemoteSong: Sendable, Equatable {
+    static let largest: Int64 = 1 << 40, longest = 30 * 86_400.0          // a terabyte; a month
     var id: String
     var title = "", artist = "", album = "", albumArtist = "", albumID = ""
-    var track = 0, disc = 0, year = 0
-    var duration = 0.0, added = 0.0       // seconds; seconds since 1970
+    var track = 0 { didSet { if !(0..<100_000).contains(track) { track = 0 } } }
+    var disc = 0 { didSet { if !(0..<100_000).contains(disc) { disc = 0 } } }
+    var year = 0 { didSet { if !(0..<100_000).contains(year) { year = 0 } } }
+    var duration = 0.0 { didSet { if !(0...Self.longest).contains(duration) { duration = 0 } } }          // seconds
+    var added = 0.0 { didSet { if !(0...1e11).contains(added) { added = 0 } } }                           // seconds since 1970
     var kind = ""                         // of file: "flac", "mp3", "m4a" …
-    var size: Int64 = 0                   // 0: not said
-    var bitRate = 0                       // thousands of bits a second; 0: not said
+    var size: Int64 = 0 { didSet { if !(0...Self.largest).contains(size) { size = 0 } } }                 // 0: not said
+    var bitRate = 0 { didSet { if !(0..<1_000_000).contains(bitRate) { bitRate = 0 } } }                  // thousands of bits a second; 0: not said
     var cover = ""                        // what to ask for its cover by; changes with the picture
     var words = false                     // the server has its lyrics. False can also mean that it does not say
     var gain: Float?, peak: Float?        // decibels to bring it to -18 LUFS, if the server has measured it
@@ -182,7 +186,7 @@ struct RemoteHeard: Codable, Sendable, Equatable { var song: String, count: Int,
 func seconds(_ s: String?) -> Double {
     guard let s, s.utf8.count >= 19 else { return 0 }
     var n = [0, 0, 0, 0, 0, 0], at = 0
-    for b in s.utf8.prefix(19) { if b >= 48, b <= 57 { n[at] = n[at] * 10 + Int(b) - 48 } else { at += 1; if at > 5 { return 0 } } }
+    for b in s.utf8.prefix(19) { if b >= 48, b <= 57 { n[at] = n[at] * 10 + Int(b) - 48; if n[at] > 99_999 { return 0 } } else { at += 1; if at > 5 { return 0 } } }
     guard at == 5, n[0] > 1900 else { return 0 }
     // Days since 1970, counted in years that begin in March.
     let y = n[1] <= 2 ? n[0] - 1 : n[0], m = (n[1] + 9) % 12, era = y / 400, yoe = y - era * 400
@@ -190,14 +194,14 @@ func seconds(_ s: String?) -> Double {
     var zone = 0
     if let i = s.utf8.dropFirst(19).firstIndex(where: { $0 == 43 || $0 == 45 }) {          // "+05:30"
         let p = s[s.index(after: i)...].split(separator: ":").compactMap { Int($0) }
-        if p.count == 2 { zone = (p[0] * 60 + p[1]) * 60 * (s.utf8[i] == 45 ? -1 : 1) }
+        if p.count == 2, p.allSatisfy({ (0..<100).contains($0) }) { zone = (p[0] * 60 + p[1]) * 60 * (s.utf8[i] == 45 ? -1 : 1) }
     }
     return Double(days * 86_400 + n[3] * 3600 + n[4] * 60 + n[5] - zone)
 }
 func stamp(_ t: Double) -> String { Date(timeIntervalSince1970: t).formatted(.iso8601) }
 
 /// "[01:23.45]"
-func clock(_ s: Double) -> String { let c = Int((max(0, s) * 100).rounded()); return String(format: "[%02d:%02d.%02d]", c / 6000, c / 100 % 60, c % 100) }
+func clock(_ s: Double) -> String { let c = (0..<360_000).contains(s) ? Int((s * 100).rounded()) : 0; return String(format: "[%02d:%02d.%02d]", c / 6000, c / 100 % 60, c % 100) }
 
 /// A list of which one entry nobody understands any more is not lost with all the others.
 struct Lenient<T: Decodable>: Decodable {
