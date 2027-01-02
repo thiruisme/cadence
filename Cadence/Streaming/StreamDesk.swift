@@ -221,6 +221,7 @@ final class StreamDesk: @unchecked Sendable {
             if case .failed(let e) = n { state.withLock { $0.fails[at, default: 0] += e == .answer(507) ? 1 : 2 } }
             // One that stumbles waits longer each time. To look at all of them again now would begin that anew, for ever.
             if case .halting = n {} else { drive() }
+            switch n { case .whole, .failed: Keeper.shared.look(); default: break }
             state.withLock { $0.news }?(at, n)
         }
     }
@@ -231,8 +232,8 @@ final class StreamDesk: @unchecked Sendable {
         var p = p
         func ours(_ u: URL?) -> URL? { u.flatMap { Self.isOurs($0) ? $0 : nil } }
         p.now = ours(p.now); p.next = ours(p.next); p.near = p.near.map(ours).filter { $0 != nil }; p.far = p.far.map(ours).filter { $0 != nil }; p.after = p.after.map(ours).filter { $0 != nil }; p.before = p.before.map(ours).filter { $0 != nil }
-        let same = state.withLock { [p] st in defer { st.plan = p }; if st.plan.now != p.now { st.began = .now }; return st.plan == p }
-        if !same { line.async { self.drive() } }
+        let (same, other) = state.withLock { [p] st in defer { st.plan = p }; let o = st.plan.now != p.now; if o { st.began = .now }; return (st.plan == p, o) }
+        if !same { line.async { self.drive(); if other { Keeper.shared.look() } } }
     }
     /// The song that plays, the next one, and then those it could also be.
     func plan(_ urls: [URL]) { plan(Plan(now: urls.first, next: urls.count > 1 ? urls[1] : nil, far: urls.dropFirst(2).map { $0 })) }
@@ -258,6 +259,13 @@ final class StreamDesk: @unchecked Sendable {
         guard let (a, s) = Self.parts(u) else { return nil }
         let all = state.withLock { st in Quality.allCases.compactMap { st.live[.init(account: a, song: s, quality: $0)]?.file } }
         return all.first { !$0.isWhole }
+    }
+
+    /// The song that plays is on its way, good enough to be kept as it comes: how much of it is here. To fetch it a second time would be for nothing.
+    func arriving(_ account: String, _ song: String, for want: Quality) -> Double? {
+        let now = state.withLock { $0.plan.now }
+        guard let now, let at = Self.parts(place(now)), at == (account, song), let f = under(Self.url(account, song)), f.fault == nil else { return nil }
+        return f.name.quality == .original || want != .original && f.name.quality.rawValue >= want.rawValue ? f.share : nil
     }
 
     private static let pause = Duration.seconds(2)

@@ -159,6 +159,23 @@ final class FarState {
         Streams.shared.moved = { Player.shared.arrived() }
     }
 
+    /// The sign for it in the player.
+    var signed = UserDefaults.standard.object(forKey: "downloadShown") as? Bool ?? true { didSet { UserDefaults.standard.set(signed, forKey: "downloadShown") } }
+    /// How much of a song is here to stay because it was asked for: 0 none, 1 all. Nil: it is the phone's own.
+    func saved(_ t: Track) -> Double? {
+        guard let (a, s) = t.served else { return nil }
+        let far = Streams.shared
+        _ = far.arrivals
+        guard far.isKept(a, s) else { return 0 }
+        if let n = far.coming(a, s) { return min(0.99, max(0.01, n)) }
+        return t.url.map(StreamDesk.shared.isKept) == true ? 1 : 0
+    }
+    /// Is to be here without a network, or no longer.
+    func save(_ tracks: [Track], _ on: Bool) {
+        Streams.shared.keep(tracks.compactMap(\.served), on)
+        Book.shared.mark(tracks.filter(\.isServed), on ? "kept" : "unkept")
+    }
+
     @ObservationIgnored private var waiting: [UUID: AsyncStream<Void>.Continuation] = [:]
     /// Waits until all of a song is here, for as long as somebody wants to know, but not for ever. Its outline and its map can be drawn only then.
     func whole(_ t: Track) async -> Bool {

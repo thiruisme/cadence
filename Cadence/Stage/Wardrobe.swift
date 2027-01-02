@@ -19,7 +19,10 @@ final class Wardrobe {
     private var serial = 0, plain: Set<String> = []                     // `plain`: covers that stand in for one which could not be had
     private var loading: [String: Work] = [:]
     private var dressed: [String: Track] = [:]                          // the songs as they were when this was made for them
-    struct Room: Equatable, Sendable { var title = CGSize.zero, print = Credits.Room() }
+    struct Room: Equatable, Sendable {
+        var title = CGSize.zero, print = Credits.Room()
+        var plain: Room { var r = self; r.print.signs = Credits.heart; return r }          // only a server's song has a sign for its download
+    }
     private var fits: [String: Room] = [:]                              // the size each of these was made for
     private var rooms: [Room] = [], scale: CGFloat = 3                // one for each way the page can be laid out
     var changed: (() -> Void)?
@@ -68,17 +71,17 @@ final class Wardrobe {
             let real = await ArtStore.shared.cgImage(t, px: 1024)
             return (real ?? (again ? nil : Sleeve.image(Sleeve.name(t, ""), px: 1024))).flatMap { Self.upload($0, device.value) }.map { ($0, real != nil) }
         } keep: { self.covers[k] = $0.0; if $0.1 || !t.isServed { self.plain.remove(k) } else { self.plain.insert(k) } }
-        for (n, r) in rooms.enumerated() {
-            let key = "\(n)|\(t.id)"
+        for (n, now) in rooms.enumerated() {
+            let key = "\(n)|\(t.id)", r = t.isServed ? now : now.plain
             if r.title.width > 0 {
                 make("title \(key) \(r.title)", unless: titles[key] != nil && fits["t" + key] == r, .userInitiated) {
                     TypeArt.title(t.title, box: r.title, scale: scale, device: device.value)
-                } keep: { if self.rooms.indices.contains(n), self.rooms[n] == r { self.titles[key] = $0; self.fits["t" + key] = r } }
+                } keep: { if self.rooms.indices.contains(n), self.rooms[n] == now { self.titles[key] = $0; self.fits["t" + key] = r } }
             }
             if r.print.width > 0 {
                 make("print \(key) \(r.print)", unless: prints[key] != nil && fits["p" + key] == r, .userInitiated) {
                     TypeArt.credits(t.trackNo > 0 ? String(t.trackNo) : "", t.artistName, PosterType.plain(t.albumName), r.print, scale: scale, device: device.value)
-                } keep: { if self.rooms.indices.contains(n), self.rooms[n] == r { self.prints[key] = $0; self.fits["p" + key] = r } }
+                } keep: { if self.rooms.indices.contains(n), self.rooms[n] == now { self.prints[key] = $0; self.fits["p" + key] = r } }
             }
         }
         guard playing || t.duration < 1200 else { return }

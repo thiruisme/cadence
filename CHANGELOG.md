@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.4 (2 January 2027)
+
+### New
+
+- Download button in the player, beside the heart, for songs from a server. It fills as the song arrives. Settings has a switch for it.
+- Aggressive caching: the next 5 songs and the last 5 played are kept whole on the device. It can be on for Wi-Fi or always, and is off until you switch it on.
+
+### Changed
+
+- Songs from a server start sooner. Cadence fetches the beginnings of the songs around the one playing and of those on the open page.
+- Holding a song, a cover or the player opens its panel after 0.25 seconds. It took 0.36 to 0.45.
+- The panel of the song playing has Download where Favourite was. Favourite is the heart in the player.
+
+### Fixed
+
+- A song made smaller by the server started only when all of it had arrived.
+- A FLAC file with a large cover was slow to start from a server.
+- A long touch that moved a little could start a song or close the player.
+- A song downloaded while it was playing was fetched twice.
+
 ## 1.3 (2 January 2027)
 
 ### New

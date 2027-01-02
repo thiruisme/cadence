@@ -94,6 +94,8 @@ Songs from [Jellyfin](https://jellyfin.org) and [Navidrome](https://www.navidrom
 
 Songs, albums and playlists can be downloaded. Smart downloads fill the space you allow with songs you are likely to play, worked out on the device from your play counts.
 
+The beginnings of the songs you are likely to play next are fetched ahead, so they start at once.
+
 <p align="center"><img src="docs/servers.webp" width="620" alt="The Servers and Downloads pages in Settings"></p>
 
 <p align="right"><a href="#cadence">Back to the top</a></p>
@@ -156,8 +158,9 @@ Tamil and Japanese titles can be typed in Latin letters: `mazhai` finds மழ�
 
 - Several Jellyfin and Navidrome servers at once
 - Playlists, favourites, lyrics and covers from the server
-- Downloads by song, album or playlist. Songs added to a downloaded playlist follow
+- Downloads by song, album or playlist, also from the player. Songs added to a downloaded playlist follow
 - Smart downloads, from 1 to 100 GB
+- Aggressive caching, off by default, keeps the next 5 songs and the last 5 played
 - Separate quality for Wi-Fi, mobile data and downloads
 - The formats above and Opus are played as they are. The server converts anything else to MP3
 
@@ -194,6 +197,17 @@ Tamil and Japanese titles can be typed in Latin letters: `mazhai` finds மழ�
 <p align="right"><a href="#cadence">Back to the top</a></p>
 
 ## What is new
+
+<details>
+<summary><b>1.4</b>, 2 January 2027</summary>
+
+- Songs from a server start sooner
+- Download button in the player
+- Aggressive caching
+- Holding a song opens its panel sooner
+- 4 fixes
+
+</details>
 
 <details>
 <summary><b>1.3</b>, 2 January 2027</summary>

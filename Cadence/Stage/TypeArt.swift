@@ -7,9 +7,9 @@ import UIKit
 
 /// Who sings it, on what, and which song of it this is.
 struct Credits: @unchecked Sendable {
-    struct Room: Equatable, Sendable { var width: CGFloat = 0, label: CGFloat = 0, foot: CGFloat = 0, who: CGFloat? = nil }      // across the page; how high the label is; how high the line under the title is
+    struct Room: Equatable, Sendable { var width: CGFloat = 0, label: CGFloat = 0, foot: CGFloat = 0, who: CGFloat? = nil, signs: CGFloat = Credits.heart }      // across the page; how high the label is; how high the line under the title is
     static let side: CGFloat = 40                      // kept free on either side of the artist's name, for shuffle and repeat
-    static let heart: CGFloat = 40                     // and beside the album's, for the favourite sign
+    static let heart: CGFloat = 40                     // and beside the album's, for the favourite sign, and as much for the download
     var who: TypeArt?, album: TypeArt?, number: TypeArt?
     var whoWidth: Float = 0, albumWidth: Float = 0
 }
@@ -86,7 +86,7 @@ final class TypeArt: @unchecked Sendable {
             out.whoWidth = Float(width)
         }
         if !album.isEmpty {
-            let text = album.uppercased(), most = room.width - Credits.heart - (number.isEmpty ? 0 : room.foot + 8)
+            let text = album.uppercased(), most = room.width - room.signs - (number.isEmpty ? 0 : room.foot + 8)
             func font(_ z: CGFloat) -> UIFont { PosterType.face(text, z) ?? .systemFont(ofSize: z, weight: .black, width: .expanded) }
             let one = min(31, 30 * most / max(1, wide(text, font(30))))
             var lines = [text], size = one

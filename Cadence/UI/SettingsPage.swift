@@ -165,6 +165,7 @@ private struct PlaybackLines: View {
             if tone.on { Headroom(p: p) }
             Turns("Lyrics", lyrics.on, p) { lyrics.on.toggle() }
             Turns("Device in player", output.shown, p) { output.shown.toggle() }
+            if !Streams.shared.isEmpty { Turns("Download in player", FarState.shared.signed, p) { FarState.shared.signed.toggle() } }
         }
     }
 }
@@ -289,6 +290,7 @@ private struct ServerLines: View {
             if !far.isEmpty {
                 OneOf("Wi-Fi quality", qualities.map(\.short), qualities.firstIndex(of: far.quality), p, value: far.quality.name, spoken: qualities.map(\.name)) { far.quality = qualities[$0] }
                 OneOf("Mobile quality", qualities.map(\.short), qualities.firstIndex(of: far.mobileQuality), p, value: far.mobileQuality.name, spoken: qualities.map(\.name)) { far.mobileQuality = qualities[$0] }
+                OneOf("Aggressive caching", ["Off", "Wi-Fi", "Always"], [.off, .free, .always].firstIndex(of: far.wide), p, spoken: ["Off", "On Wi-Fi", "Always"]) { far.wide = [.off, .free, .always][$0] }
                 OneOf("Recent songs limit", Self.rooms.map { $0 == 0 ? "∞" : "\($0)" }, Self.rooms.firstIndex(of: far.room), p, value: Self.room(far.room), spoken: Self.rooms.map(Self.room)) { far.room = Self.rooms[$0] }
                 let _ = far.arrivals, now = StreamDesk.shared.store.room.passing
                 Opens("Clear recent songs", now == 0 ? "None" : inBytes(now), p, sign: "xmark") { far.forgetPassing() }

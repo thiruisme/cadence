@@ -20,7 +20,7 @@ struct SearchPage: View {
         let _ = reach.spot = { n, _, width in
             guard rows.indices.contains(n - 1) else { return nil }
             let n = rows[n - 1]
-            return ListReach.Spot(to: width, inks: c, queue: n.track.map { t in { Player.shared.enqueue([t], $0) } }, hold: { typing = false; Panels.shared.show(.item(n, in: n.parent ?? n)) })
+            return ListReach.Spot(to: width, inks: c, song: n.track, cover: n.cover, queue: n.track.map { t in { Player.shared.enqueue([t], $0) } }, hold: { typing = false; Panels.shared.show(.item(n, in: n.parent ?? n)) })
         }
         let _ = reach.key = { n in rows.indices.contains(n - 1) ? rows[n - 1].key : nil }
         GeometryReader { geo in
@@ -47,8 +47,7 @@ struct SearchPage: View {
                 .overlay(alignment: .trailing) {
                     if wide, WideRoom.side > 0 { VStack(spacing: 0) { look.block.color.frame(height: WideRoom.clock); PatternStrip(look: look) }.frame(width: WideRoom.side).allowsHitTesting(false).accessibilityHidden(true) }
                 }
-                .onScrollPhaseChange { _, now in Smooth.shared.hold(now != .idle, by: reach) }
-                .onDisappear { Smooth.shared.hold(false, by: reach) }
+                .modifier(Watching(reach: reach, what: rows.map(\.key).hashValue))
                 .overlay(alignment: .top) {
                     if wide, search.query.trimmingCharacters(in: .whitespaces).isEmpty { EmptyView() }
                     else if search.query.trimmingCharacters(in: .whitespaces).isEmpty { PatternView(look: look).ignoresSafeArea().accessibilityHidden(true).onTapGesture { typing.toggle() } }

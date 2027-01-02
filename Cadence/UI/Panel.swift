@@ -36,6 +36,14 @@ final class Panels {
         Haptics.shared.prepare()
         withAnimation(Self.move) { open = Open(id: count, about: a) }
     }
+    /// A finger has come down on something: if it stays, its panel is to rise at once.
+    func ready(_ t: Track?) {
+        Self.bump.prepare()
+        guard let t else { return }
+        Task { _ = await ArtStore.shared.palette(t); _ = await ArtStore.shared.image(t, px: 384) }
+    }
+    private static let bump = UIImpactFeedbackGenerator(style: .medium)
+    static func felt() { bump.impactOccurred() }
     func close() {
         guard open != nil else { return }
         withAnimation(Self.move) { open = nil }
@@ -134,7 +142,7 @@ private struct PanelView: View {
     var body: some View {
         switch about {
         case .item(let n, let list): Inked(track: n.cover, name: n.title) { sheet($0, n, rows: offers(n, list)) }
-        case .playing: if let t = player.current { song(t, [[add([t], nil), favourite(t)], [sleep, equaliser]] + (Lyrics.shared.song == t && Lyrics.shared.now != nil ? [[lyrics]] : []) + [places(t)]) } else { Gone() }
+        case .playing: if let t = player.current { song(t, [[add([t], nil)] + [download([t], nil)].compactMap(\.self), [sleep, equaliser]] + (Lyrics.shared.song == t && Lyrics.shared.now != nil ? [[lyrics]] : []) + [places(t)]) } else { Gone() }
         case .queued(let i): if let t = player.queued(i) { song(t, queueOffers(i, t)) } else { Gone() }
         case .page(let n): PageChoices(node: n, foot: foot)
         case .sleep: SleepChoice(foot: foot)
@@ -218,13 +226,12 @@ private struct PanelView: View {
     private func queue(_ tracks: [Track], _ place: PlayQueue.Place) { player.enqueue(tracks, place); Haptics.shared.play(.land) }
     private func add(_ tracks: [Track], _ n: Node?) -> Offer { Offer(title: "Add to playlist", symbol: "plus") { panels.show(Playlists.shared.own.isEmpty ? .name(nil, tracks) : .add(tracks, to: n)) } }
     /// Songs of a server can be had on the phone for good.
-    private func download(_ tracks: [Track], _ n: Node) -> Offer? {
+    private func download(_ tracks: [Track], _ n: Node?) -> Offer? {
         let far = tracks.compactMap(\.served)
         guard !far.isEmpty else { return nil }
-        let s = Streams.shared, list = Playlist.served(n.key), on = list.map { s.isKept(list: $0.list, $0.account) } ?? far.allSatisfy { s.isKept($0.account, $0.song) }
+        let s = Streams.shared, list = n.flatMap { Playlist.served($0.key) }, on = list.map { s.isKept(list: $0.list, $0.account) } ?? far.allSatisfy { s.isKept($0.account, $0.song) }
         return Offer(title: on ? "Remove download" : "Download", symbol: on ? "xmark" : "arrow.down") {
-            if let list { s.keep(list: list.list, list.account, !on) } else { s.keep(far, !on) }
-            Book.shared.mark(tracks.filter(\.isServed), on ? "unkept" : "kept")
+            if let list { s.keep(list: list.list, list.account, !on); Book.shared.mark(tracks.filter(\.isServed), on ? "unkept" : "kept") } else { FarState.shared.save(tracks, !on) }
             Haptics.shared.play(on ? .tick : .land)
         }
     }

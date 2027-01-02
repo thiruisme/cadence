@@ -5,7 +5,7 @@
     check.sh up              start the two test servers and the bad lines in front of them
     check.sh build           compile
     check.sh alone habits    what needs no server
-    check.sh jumps asks reads smaller rough stubborn ahead app doors
+    check.sh jumps asks reads smaller rough stubborn ahead app doors once
 - `stubborn`: no line at all, songs that are gone, far shorter than said, or replaced by others; signing in again in the middle of a song
     check.sh down            stop everything again
 
@@ -23,6 +23,7 @@
 | ahead | the start of a song: how little of every kind of file is enough to begin it, with and without a large picture; what is fetched first on each kind of network, for a page and for a finger, and far ahead |
 | app | signing in, favourites without a line, songs kept on the device, signing out |
 | doors | somebody else at the server's address in another network: nothing that opens the server is sent there |
+| once | the song that plays is downloaded: it is not fetched a second time |
 
 The servers are two containers, `cadence-jellyfin` on port 18096 and `cadence-navidrome` on port 14533, with the music that `make.py` makes. `setup.py` makes the account in them. The files are kept in `~/Library/Caches/cadence-checks`, or where `CADENCE_CHECKS` points.
 

@@ -427,4 +427,45 @@ if what == "doors" { for h in hosts where env["ONLY"].map({ $0 == h.name }) ?? t
     check(led.count == 2 && led.allSatisfy { $0.url.absoluteString == "http://localhost:\(straight)" && $0.kind == h.name }, "led to another host: asked first, \(led.map(\.url.absoluteString))")
     line(h.bad, "lead=2"); let near = try? await Finder.look("http://127.0.0.1:\(h.bad)"); check(near?.url.absoluteString == "http://127.0.0.1:\(straight)", "led to another port of the same one: followed"); line(h.bad, "clear=1&lead=0")
 }
+if what == "once" { for h in hosts where env["ONLY"].map({ $0 == h.name }) ?? true { await once(h) }; finish() }
+/// The song that plays is to stay: it comes once, by being played, and by itself only when that will not do.
+@MainActor func once(_ h: Host) async {
+    print("the song that plays is kept:", h.name); let s = Streams.shared; s.start([]); s.quality = .original; s.keptQuality = .original
+    line(h.bad, "clear=1&rate=0&cut=0&lag=0&fake=0&need=0&down=0&gone=0")
+    do { let f = try await Finder.ask(URL(string: "http://127.0.0.1:\(h.bad)")!); try await s.enter(f, user: login.user, password: login.password) } catch { return check(false, "sign in: \(error)") }
+    guard let v = s.servers.last else { return check(false, "no server") }
+    await until(10) { v.songs == 34 && v.mood == .fine }
+    func asked(_ id: String) -> [String] { line(h.bad, "x=0").filter { $0.contains("/rest/stream") || $0.contains("/Audio/") && $0.contains(id) && !$0.contains("/Lyrics") } }          // Navidrome's ids are not in the line
+    /// Those from the beginning to the end: a player asks for parts.
+    func anew(_ id: String) -> Int { asked(id).filter { !$0.contains("bytes=") }.count }
+    /// Plays one on a slow line until a good piece of it is here.
+    func play(_ k: Int) async -> (id: String, file: StreamFile?) {
+        line(h.bad, "clear=1&rate=250"); let id = h.all.songs[k].id, u = StreamDesk.url(v.id, id); desk.plan([u]); let f = desk.file(u)
+        await until(10) { (f?.share ?? 0) > 0.25 }; return (id, f)
+    }
+    func right(_ id: String, _ k: Int) -> Bool { same(desk.store.whole(v.id, id)?.url, original(h.all.songs[k])) }
+
+    var (id, f) = await play(5); let had = f?.share ?? 0
+    s.keep([(v.id, id)], true); await rest(0.5); let said = s.coming(v.id, id) ?? 0
+    check(said >= had && said < 1 && s.toCome == 1, "it is told how far it is at once: \(Int(had * 100)) %, \(Int(said * 100)) %")
+    line(h.bad, "rate=0"); await until(12) { desk.store.isKept(v.id, id) }; await rest(0.5)
+    check(desk.store.isKept(v.id, id) && right(id, 5) && s.toCome == 0 && s.coming(v.id, id) == nil, "it has come and stays"); check(anew(id) == 0, "fetched once: \(asked(id).count) questions, \(anew(id)) for all of it again")
+    var b = [UInt8](repeating: 0, count: 1000); check(f?.read(0, 1000, into: &b, Stop()) == 1000, "whoever was reading it reads on")
+
+    (id, f) = await play(6); s.keep([(v.id, id)], true); await rest(0.5); check(anew(id) == 0, "another one: not fetched beside it")
+    desk.plan([StreamDesk.url(v.id, h.all.songs[9].id)]); await until(4) { anew(id) == 1 }; line(h.bad, "rate=0"); await until(12) { desk.store.isKept(v.id, id) }
+    check(anew(id) == 1 && right(id, 6), "left in the middle: then it comes by itself")
+
+    (id, f) = await play(7); s.keep([(v.id, id)], true); await rest(0.5); let before = anew(id); Keeper.shared.sleeps(true); await until(4) { anew(id) == 1 }; line(h.bad, "rate=0"); await until(12) { desk.store.isKept(v.id, id) }
+    check(before == 0 && anew(id) == 1 && right(id, 7), "the app stands still: by itself as well"); Keeper.shared.sleeps(false)
+
+    (id, f) = await play(8); s.keep([(v.id, id)], true); await rest(0.5); s.keep([(v.id, id)], false); line(h.bad, "rate=0"); await until(12) { f?.isWhole == true }; await rest(0.5)
+    check(f?.isWhole == true && !desk.store.isKept(v.id, id) && s.toCome == 0, "no longer wanted: played, and not kept")
+
+    // What is played smaller than it is to be kept is no help.
+    s.quality = .low; (id, f) = await play(10); let small = f?.name.quality != .original
+    s.keep([(v.id, id)], true); await until(4) { anew(id) > 0 }; line(h.bad, "rate=0"); await until(15) { desk.store.isKept(v.id, id) }
+    check(!small || desk.store.isKept(v.id, id) && right(id, 10), small ? "played smaller: kept as it is on the server" : "(it is small already)"); s.quality = .original
+    desk.plan([]); line(h.bad, "clear=1"); s.leave(v); await rest(1)
+}
 print("no such part:", what); exit(2)

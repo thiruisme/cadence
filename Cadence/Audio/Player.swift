@@ -35,7 +35,7 @@ final class Player {
 
     private(set) var current: Track?
     private(set) var hasCurrent = false                     // changes only when there starts or stops being a song at all
-    private(set) var isPlaying = false           // what was asked for (the song may still be opening)
+    private(set) var isPlaying = false { didSet { if isPlaying != oldValue { Keeper.shared.sleeps(unseen && !isPlaying) } } }           // what was asked for (the song may still be opening)
     private(set) var shuffle = false
     private(set) var repeatMode = 0              // 0 off, 1 the whole queue, 2 this song
     private(set) var change = TrackChange()
@@ -807,6 +807,7 @@ final class Player {
         didSet {
             guard unseen != oldValue else { return }
             if clockToken != nil { watchClock() }
+            Keeper.shared.sleeps(unseen && !isPlaying)
             if !unseen, hasQueue { warmNeighbours() }
         }
     }

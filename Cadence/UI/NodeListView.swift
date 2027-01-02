@@ -256,8 +256,7 @@ private struct NodePage: View {
             .ignoresSafeArea(.container, edges: .top)
             .onChange(of: discs && !band ? StickyWords.Plan(runs: content.discs, name: node.title, inks: c, row: setting.mode == .compact ? 60 : 72, stick: safe.top) : nil, initial: true) { _, plan in reach.words.set(plan) }
             .background { if discs, !band { BeatKeeper() } }
-            .onScrollPhaseChange { _, now in Smooth.shared.hold(now != .idle, by: reach) }
-            .onDisappear { Smooth.shared.hold(false, by: reach) }
+            .modifier(Watching(reach: reach, first: isAlbum ? content.items.first?.track : nil, what: content.items.count))
             .onScrollGeometryChange(for: Int.self) { g in g.contentOffset.y > (isAlbum ? 470 : 210) ? 2 : (g.contentOffset.y > 64 ? 1 : 0) } action: { _, now in
                 if top.past != (now == 2) { top.past = now == 2 }
                 top.off = now > 0
@@ -374,7 +373,7 @@ private struct NodePage: View {
             guard row.items.indices.contains(i) else { return nil }
             let item = row.items[i], from = lead + CGFloat(i) * (wide + gap)
             let above = band > 0 && content.disc(of: row.id)?.first == row.id ? band : 0
-            return ListReach.Spot(from: from, to: from + wide, above: above, inks: c, queue: item.track.map { t in { Player.shared.enqueue([t], $0) } }, hold: { Panels.shared.show(.item(item, in: node)) })
+            return ListReach.Spot(from: from, to: from + wide, above: above, inks: c, song: item.track, cover: item.cover, queue: item.track.map { t in { Player.shared.enqueue([t], $0) } }, hold: { Panels.shared.show(.item(item, in: node)) })
         }
     }
 

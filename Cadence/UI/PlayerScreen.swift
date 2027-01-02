@@ -6,7 +6,8 @@
 //                  any other small swipe goes back
 // Anywhere but on the bar:  tap  back to the list that is playing, centred on this song;  hold  what can be done with the song
 // The bar: tap = play / pause, pull the song's outline along = seek.
-// Shuffle and repeat are buttons at either end of the artist's line, the heart is at the end of the album's.
+// Shuffle and repeat are buttons at either end of the artist's line, the heart is at the end of the album's,
+// and beside it, for a song of a server, what downloads it (unless that is switched off in the settings).
 // Beside that, at its right end, the way to the words, for a song that has some (LyricsPage).
 // Under the album stands what the sound comes out of (Output), unless that is switched off in the settings: a tap on it opens iOS's list.
 
@@ -141,11 +142,14 @@ private struct Margins: View {
                 .position(x: CGFloat(plan.signs), y: line)
             let _ = Library.shared.lists
             if let t = player.current {
-                let on = Playlists.shared.isFavourite(t)
+                let on = Playlists.shared.isFavourite(t), end = CGFloat(plan.print.x + plan.print.z) - (t.trackNo > 0 ? CGFloat(StagePlan.foot) + 8 : 0) - 14
                 sign("heart.fill", on: on, c) { Playlists.shared.favourite(t, !on) }
                     .accessibilityLabel("Favourite").accessibilityValue(on ? "On" : "Off")
                     .symbolEffect(.bounce.up, options: .speed(2), value: on && !Motion.shared.still)
-                    .position(x: CGFloat(plan.print.x + plan.print.z) - (t.trackNo > 0 ? CGFloat(StagePlan.foot) + 8 : 0) - 14, y: CGFloat(plan.album))
+                    .position(x: end, y: CGFloat(plan.album))
+                if FarState.shared.signed, t.isServed {
+                    Saving(track: t, type: c.type.color).highPriorityGesture(swipe).position(x: end - Credits.heart, y: CGFloat(plan.album))
+                }
             }
             if output.shown {
                 OutputButton {
@@ -197,6 +201,25 @@ private struct Margins: View {
                 if abs(dy) > abs(across), dy < 0 || lift.open { lifting = true; lift.began(); lift.moved(dy) } else { passed = true; app.leavePlayer() }
             }
             .onEnded { g in if lifting { Lift.shared.ended(Lift.shared.aside ? g.velocity.width : g.velocity.height) }; lifting = false; passed = false }
+    }
+
+    /// Whether the song is on the phone to stay. While it comes, the arrow fills.
+    private struct Saving: View {
+        let track: Track, type: Color
+        private let far = FarState.shared
+        var body: some View {
+            let now = far.saved(track) ?? 0, coming = now > 0 && now < 1
+            Button { far.save([track], now == 0); Haptics.shared.play(.tick) } label: {
+                TimelineView(.periodic(from: .now, by: coming ? 0.25 : 3600)) { _ in
+                    let part = far.saved(track) ?? 0
+                    arrow.opacity(0.4).overlay { arrow.mask(alignment: .bottom) { Rectangle().frame(height: part == 1 ? 46 : 18 * part).padding(.bottom, part == 1 ? 0 : 14) } }
+                }
+                .frame(width: 40, height: 46).contentShape(.rect)
+            }
+            .buttonStyle(Pressed(shrink: true))
+            .accessibilityLabel("Download").accessibilityValue(now == 0 ? "Off" : coming ? "On its way" : "On")
+        }
+        private var arrow: some View { Image(systemName: "arrow.down").font(.system(size: 18, weight: .black)).foregroundStyle(type).frame(width: 40, height: 46) }
     }
 
     /// It follows the hand while the song is wound.

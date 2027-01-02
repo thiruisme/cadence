@@ -6,7 +6,7 @@ import os
 final class Keeper: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
     static let shared = Keeper()
     struct Job: Hashable, Sendable { var account: String, song: String }
-    private struct State { var part: [Job: Double] = [:], waiting: [Job] = [], easy: Set<Job> = [], going: Set<Job> = [], tries: [Job: Int] = [:], keyed: Set<String> = [], lost: [Job: ContinuousClock.Instant] = [:], called: Set<Int> = [], mobile = false, quality = Quality.original, known = false, onEnd: (@Sendable () -> Void)?, ended: ContinuousClock.Instant?, news: (@Sendable (Job, Bool) -> Void)? }
+    private struct State { var part: [Job: Double] = [:], waiting: [Job] = [], easy: Set<Job> = [], going: Set<Job> = [], tries: [Job: Int] = [:], keyed: Set<String> = [], lost: [Job: ContinuousClock.Instant] = [:], called: Set<Int> = [], mobile = false, asleep = false, quality = Quality.original, known = false, onEnd: (@Sendable () -> Void)?, ended: ContinuousClock.Instant?, news: (@Sendable (Job, Bool) -> Void)? }
     private let state = OSAllocatedUnfairLock(initialState: State())
     private static let most = 12
     private var session: URLSession!
@@ -55,6 +55,10 @@ final class Keeper: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
         if !drop.isEmpty { session.getAllTasks { for t in $0 { if let j = t.taskDescription.flatMap(Self.job)?.0, drop.contains(j) { t.cancel() } } } }
         feed()
     }
+    /// The song that plays has come, or is another one now: one that waited for that may go on.
+    func look() { if state.withLock({ !$0.waiting.isEmpty }) { feed() } }
+    /// The app is about to stand still: what was to come by being played comes by itself now.
+    func sleeps(_ on: Bool) { if state.withLock({ s in defer { s.asleep = on }; return on && !s.asleep }) { look() } }
     /// The server has answered three times, and no song came of it: it is not asked for that one again for a while.
     func isLost(_ j: Job) -> Bool { state.withLock { $0.lost[j].map { $0.duration(to: .now) < .seconds(6 * 3600) } == true } }
     /// Someone wants these after all.
@@ -99,9 +103,12 @@ final class Keeper: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
         var clear: [String: Bool] = [:]
         for a in state.withLock({ s in Set(s.waiting.map(\.account)) }) { clear[a] = StreamDesk.shared.service(a)?.wire.isClear ?? true }
         let doubtful = clear.filter { !$0.value }.keys
+        // The one that is being listened to comes here anyway, and is kept then.
+        let (waiting, asleep, best) = state.withLock { ($0.waiting, $0.asleep, $0.quality) }
+        let coming = asleep ? [] : Set(waiting.filter { self.arriving($0, best) != nil })
         while true {
             let next = state.withLock { [clear] s -> (Job, Quality, Bool)? in
-                guard s.known, s.going.count < Self.most, let i = s.waiting.firstIndex(where: { clear[$0.account] == true }) else { return nil }
+                guard s.known, s.going.count < Self.most, let i = s.waiting.firstIndex(where: { clear[$0.account] == true && !coming.contains($0) }) else { return nil }
                 let j = s.waiting.remove(at: i); s.going.insert(j)
                 return (j, s.quality, s.mobile && !s.easy.contains(j))
             }
@@ -127,7 +134,11 @@ final class Keeper: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
         done(Wire.onward(t.originalRequest, n, (t.originalRequest?.allHTTPHeaderFields ?? [:]).filter { $0.key.lowercased() == "authorization" }))
     }
     /// How much of a song that is being fetched has come, from 0 to 1.
-    func part(_ j: Job) -> Double { state.withLock { $0.part[j] ?? 0 } }
+    func part(_ j: Job) -> Double { let (p, q) = state.withLock { ($0.part[j], $0.quality) }; return p ?? arriving(j, q) ?? 0 }
+    private func arriving(_ j: Job, _ want: Quality) -> Double? {
+        guard let s = StreamDesk.shared.song(j.account, j.song) else { return nil }
+        return StreamDesk.shared.arriving(j.account, j.song, for: Self.quality(s, want, odd: StreamDesk.shared.isOdd(j.account, j.song)))
+    }
     func urlSession(_ s: URLSession, downloadTask t: URLSessionDownloadTask, didWriteData n: Int64, totalBytesWritten all: Int64, totalBytesExpectedToWrite most: Int64) {
         guard let (j, q) = t.taskDescription.flatMap(Self.job) else { return }
         // A song that the server makes smaller comes without its size: then it is reckoned.

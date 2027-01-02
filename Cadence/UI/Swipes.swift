@@ -6,6 +6,7 @@
 // Only the way it goes tells the two apart, never the speed: a clean quick swipe queues like a slow one. Far enough, the band
 // under the song lights up and it is felt; a song let go before that is never queued.
 //   anything held down             what can be done with it (UI/Panel)
+//   a finger on a song             its first seconds are asked of its server at once: most likely it is played when the finger is lifted
 // Up and down belongs to the list and is let go at once, so that scrolling never waits for any of this.
 
 import SwiftUI
@@ -23,10 +24,12 @@ final class ListReach {
         var above: CGFloat = 0                              // what stands over it in the same row and has no part in it
         var inks: Palette
         var leaves = false                                  // it changes its place when it is queued (in the queue's own list)
+        var song: Track?                                    // what a tap on it plays
+        var cover: Track?                                   // whose cover and colours its panel has
         var queue: ((PlayQueue.Place) -> Void)?             // a song
         var hold: () -> Void
     }
-    struct Hit { let spot: Spot, frame: CGRect, cell: UICollectionViewCell, list: UICollectionView }
+    struct Hit { let spot: Spot, frame: CGRect, cell: UICollectionViewCell, list: UICollectionView, moving: Bool }
 
     weak var list: UICollectionView? { didSet { if let list, list !== oldValue { found?(list); words.lay(on: list) } } }
     let words = StickyWords()                              // the discs' names, on an album's page
@@ -36,6 +39,36 @@ final class ListReach {
 
     /// Filled in by the page: the key of the thing in a row.
     var key: (_ row: Int) -> String? = { _ in nil }
+
+    /// Songs of a server that can be seen while the page stands still are made ready: each could be the one that is tapped.
+    private(set) var moving = false
+    private var resting: Task<Void, Never>?
+    private static weak var watched: ListReach?
+    func moves(_ on: Bool, first: Track? = nil) { moving = on; if on { resting?.cancel() } else { rest(first) } }
+    /// `first`: what the page begins with when all of it is played.
+    func rest(_ first: Track?) {
+        resting?.cancel()
+        resting = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(300))
+            guard let self, !Task.isCancelled, !AppModel.shared.playerOpen else { return }
+            Self.watched = self
+            StreamDesk.shared.watch(([first] + inView).compactMap { $0.flatMap { $0.isServed ? $0.url : nil } })
+        }
+    }
+    /// Another page is in front, or the player.
+    func leave() {
+        resting?.cancel()
+        if Self.watched === self || Self.watched == nil { StreamDesk.shared.watch([]) }
+    }
+    private var inView: [Track] {
+        guard let l = list else { return [] }
+        var all: [Track] = []
+        for at in l.indexPathsForVisibleItems.sorted() {
+            guard let row = l.layoutAttributesForItem(at: at) else { continue }
+            for part in [0.1, 0.35, 0.6, 0.85] { if let t = spot(at.item, row.frame.width * part, row.frame.width)?.song, !all.contains(t) { all.append(t) } }
+        }
+        return all
+    }
 
     private static let all = NSHashTable<ListReach>.weakObjects()
     init() { Self.all.add(self) }
@@ -53,7 +86,7 @@ final class ListReach {
             guard let l = r.list, l.window != nil, l.isDescendant(of: view) else { continue }
             let q = view.convert(p, to: l)
             guard l.bounds.contains(q), let at = l.indexPathForItem(at: q), let cell = l.cellForItem(at: at), let s = r.spot(at.item, q.x - cell.frame.minX, cell.frame.width), q.y >= cell.frame.minY + s.above else { continue }
-            return Hit(spot: s, frame: CGRect(x: cell.frame.minX + s.from, y: cell.frame.minY + s.above, width: s.to - s.from, height: cell.frame.height - s.above), cell: cell, list: l)
+            return Hit(spot: s, frame: CGRect(x: cell.frame.minX + s.from, y: cell.frame.minY + s.above, width: s.to - s.from, height: cell.frame.height - s.above), cell: cell, list: l, moving: r.moving || l.isDecelerating)
         }
         return nil
     }
@@ -90,24 +123,71 @@ final class ListReach {
 
 // ---------- The swipes ----------
 
-/// A row's own press begins at once and would keep a hold from being read. This one is read all the same, and then ends whatever else has the finger.
-private final class Hold: UILongPressGestureRecognizer {
+/// A finger that rests on something for a quarter of a second. One that is on its way, however slowly, is the beginning of a swipe
+/// or of a scroll, and is waited for. A row's own press begins at once and would keep a hold from being read: this one is read all the
+/// same, and then ends whatever else has the finger. One that has been there as long and is not still is no tap any more either: what
+/// a tap would do is taken from it then, a swipe and a scroll are not.
+final class Hold: UIGestureRecognizer {
+    static let long = 0.25
     private weak var touch: UITouch?
-    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) { touch = touches.first; super.touchesBegan(touches, with: event) }
+    private var from = CGPoint.zero, last = CGPoint.zero, moved = 0.0, gone = false, due: Task<Void, Never>?
+    /// `may`: it is read at all. `counts`: there is something under it. `down`, `off`: the finger has come down; it was no hold, or is gone.
+    var may: () -> Bool = { true }, counts: () -> Bool = { true }, down: (CGPoint) -> Void = { _ in }, off: () -> Void = {}
+    private static let still: CGFloat = 2.5, most: CGFloat = 9, pause = 0.1
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        guard touch == nil, touches.count == 1, let t = touches.first, state == .possible, may() else { if state == .possible { state = .failed }; return }
+        touch = t; from = t.location(in: nil); last = from; moved = 0; gone = false
+        down(t.location(in: view))
+        wait(until: max(t.timestamp + Self.long, CACurrentMediaTime() + 0.05))
+    }
+    private func wait(until end: Double) {
+        due = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(max(0, end - CACurrentMediaTime())))
+            guard let self, !Task.isCancelled, state == .possible else { return }
+            let now = CACurrentMediaTime()
+            // The page was busy, and what the finger has done since has not been heard of yet.
+            if now - end > 0.03 { return wait(until: now + 0.05) }
+            guard gone || hypot(last.x - from.x, last.y - from.y) > Self.still && now - moved < Self.pause else { state = .began; return }
+            if counts() { touch?.let_go(but: self, only: { !($0 is UIPanGestureRecognizer || $0 is PageSwipe) }) }
+            if !gone { wait(until: moved + Self.pause + 0.01) }
+        }
+    }
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        guard let t = touch, touches.contains(t) else { return }
+        let p = t.location(in: nil)
+        if state != .possible { return }
+        if hypot(p.x - last.x, p.y - last.y) >= 0.5 { last = p; moved = t.timestamp }
+        if hypot(p.x - from.x, p.y - from.y) > Self.most { gone = true }
+    }
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        guard state == .possible else { state = .ended; return }
+        touch = nil; state = .failed
+    }
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { state = state == .possible ? .failed : .cancelled }
+    override func reset() { super.reset(); due?.cancel(); due = nil; if touch != nil { off() }; touch = nil }
     override func canBePrevented(by other: UIGestureRecognizer) -> Bool { other is UIPanGestureRecognizer || other is PageSwipe }
     func take() { touch?.let_go(but: self) }
 }
+/// The same on a view of its own. `may`: not while the page runs, for a finger that stops it means nothing that is on it.
+struct Holding: UIGestureRecognizerRepresentable {
+    var may: () -> Bool = { true }, down: () -> Void = {}
+    let act: () -> Void
+    func makeUIGestureRecognizer(context: Context) -> Hold { Hold() }
+    func updateUIGestureRecognizer(_ g: Hold, context: Context) { g.may = may; g.down = { [down] _ in down() } }
+    func handleUIGestureRecognizerAction(_ g: Hold, context: Context) { if g.state == .began { g.take(); Panels.felt(); act() } }
+}
 private extension UITouch {
     /// Everything else that has this finger loses it: no button goes off when it is lifted.
-    func let_go(but mine: UIGestureRecognizer) {
-        for g in gestureRecognizers ?? [] where g !== mine && g.isEnabled { g.isEnabled = false; g.isEnabled = true }
+    func let_go(but mine: UIGestureRecognizer, only: (UIGestureRecognizer) -> Bool = { _ in true }) {
+        for g in gestureRecognizers ?? [] where g !== mine && g.isEnabled && only(g) { g.isEnabled = false; g.isEnabled = true }
     }
 }
 
 final class PageSwipe: UIGestureRecognizer, UIGestureRecognizerDelegate {
     private let mayGoBack: () -> Bool, back: (_ toLeft: Bool) -> Void
     private let leaves: (CGPoint) -> Bool                   // a place that is moved by hand itself
-    private var from = CGPoint.zero, start: CGFloat = 0, hit: ListReach.Hit?, pulled: Pulled?, going = false, toLeft = false
+    private var from = CGPoint.zero, start: CGFloat = 0, hit: ListReach.Hit?, pulled: Pulled?, going = false, toLeft = false, halted = false
     private var trail: [(t: TimeInterval, x: CGFloat)] = [], finger: UITouch?          // the one that began it: any other is not listened to
     private static let edge: CGFloat = 44                   // begun this near the left edge, a swipe goes back whatever is there
 
@@ -121,23 +201,35 @@ final class PageSwipe: UIGestureRecognizer, UIGestureRecognizerDelegate {
     func lay(on view: UIView) {
         view.addGestureRecognizer(self)
         let hold = Hold(target: self, action: #selector(held))
-        hold.minimumPressDuration = 0.36
         hold.delegate = self
+        hold.down = { [weak self, weak view] p in
+            guard let self, let view else { return }
+            halted = false
+            guard let h = ListReach.hit(p, in: view) else { return }
+            if h.moving { halted = true; return }               // a finger that stops a running list means none of its rows
+            Panels.shared.ready(h.spot.cover ?? h.spot.song)
+            if let u = h.spot.song, u.isServed { StreamDesk.shared.touch(u.url) }
+        }
+        hold.off = { StreamDesk.shared.touch(nil) }
+        hold.counts = { [weak self, weak view, weak hold] in
+            guard let self, let view, let hold else { return false }
+            return pulled == nil && ListReach.hit(hold.location(in: view), in: view) != nil
+        }
         view.addGestureRecognizer(hold)
     }
 
     /// The system's two ways back stay out of it. A hold is only read on something that can be held.
     func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
         guard g is Hold, let view else { return false }
-        return pulled == nil && ListReach.hit(g.location(in: view), in: view) != nil
+        return pulled == nil && !halted && ListReach.hit(g.location(in: view), in: view) != nil
     }
     /// A list that has begun to move a little on a slanting swipe gives way.
     override func canBePrevented(by other: UIGestureRecognizer) -> Bool { other is Hold }
 
-    @objc private func held(_ g: UILongPressGestureRecognizer) {
+    @objc private func held(_ g: UIGestureRecognizer) {
         guard g.state == .began, let view, let h = ListReach.hit(g.location(in: view), in: view) else { return }
         (g as? Hold)?.take()
-        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        Panels.felt()
         h.spot.hold()
     }
 
@@ -325,4 +417,22 @@ struct SwipeBack: UIViewRepresentable {
     }
     func makeUIView(context: Context) -> Probe { let v = Probe(); v.isUserInteractionEnabled = false; return v }
     func updateUIView(_ v: Probe, context: Context) {}
+}
+
+// ---------- Ready before it is tapped ----------
+
+/// On a page with songs: what is in view while it stands still is made ready, and no longer once it is left.
+struct Watching: ViewModifier {
+    let reach: ListReach
+    var first: Track?
+    var what = 0                                             // changes with what is on the page
+    private let app = AppModel.shared
+    func body(content: Content) -> some View {
+        content
+            .onScrollPhaseChange { _, now in Smooth.shared.hold(now != .idle, by: reach); reach.moves(now != .idle && now != .tracking, first: first) }
+            .onAppear { reach.rest(first) }
+            .onDisappear { Smooth.shared.hold(false, by: reach); reach.leave() }
+            .onChange(of: app.playerOpen) { _, on in if on { reach.leave() } else { reach.rest(first) } }
+            .onChange(of: what) { reach.rest(first) }
+    }
 }

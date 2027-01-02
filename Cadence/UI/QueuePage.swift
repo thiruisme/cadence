@@ -166,7 +166,7 @@ private struct QueueList: View {
         .scrollContentBackground(.hidden)
         .scrollIndicators(.hidden)
         .contentMargins(.bottom, foot, for: .scrollContent)
-        .onScrollPhaseChange { _, now in Smooth.shared.hold(now != .idle, by: reach) }
+        .onScrollPhaseChange { _, now in Smooth.shared.hold(now != .idle, by: reach); reach.moves(now != .idle && now != .tracking) }
         .onDisappear { Smooth.shared.hold(false, by: reach) }
         .onChange(of: lift.open) { _, on in if !on { Smooth.shared.hold(false, by: reach) } }
         .overlay(alignment: .top) {
@@ -207,7 +207,7 @@ private struct QueueList: View {
             if n >= rows.count { n -= rows.count + 1; guard again.indices.contains(n) else { return nil }; n += rows.count }
             guard n >= 0 else { return nil }
             let i = n < rows.count ? rows[n] : again[n - rows.count]
-            return ListReach.Spot(to: width, inks: c, leaves: true, queue: { player.requeue(i, $0) }, hold: { Panels.shared.show(.queued(i)) })
+            return ListReach.Spot(to: width, inks: c, leaves: true, song: player.queued(i), cover: player.queued(i), queue: { player.requeue(i, $0) }, hold: { Panels.shared.show(.queued(i)) })
         }
     }
 }

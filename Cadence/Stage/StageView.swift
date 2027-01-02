@@ -52,7 +52,7 @@ struct Stage: View {
 
     var body: some View {
         Representable(active: active, plans: plans, barTop: barTop, track: player.current, change: player.change, playing: player.isPlaying,
-                      seeks: player.seekSerial, queue: player.queueSerial, onTap: onTap, onHold: onHold)
+                      seeks: player.seekSerial, queue: player.queueSerial, onTap: onTap, onHold: onHold, signed: FarState.shared.signed)
     }
 
     private struct Representable: UIViewRepresentable {
@@ -64,10 +64,11 @@ struct Stage: View {
         var seeks: Int, queue: Int
         var onTap: () -> Void
         var onHold: () -> Void
+        var signed: Bool
 
         func makeUIView(context: Context) -> StageView { StageView() }
         func updateUIView(_ v: StageView, context: Context) {
-            v.onTap = onTap; v.onHold = onHold
+            v.onTap = onTap; v.onHold = onHold; v.signed = signed
             v.place(plans, barTop: barTop)
             v.sync(track: track, change: change, playing: playing, queue: queue)
             v.setActive(active)
@@ -203,8 +204,8 @@ final class StageView: UIView {
         pan.maximumNumberOfTouches = 1
         addGestureRecognizer(pan)
         addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped(_:))))
-        let hold = UILongPressGestureRecognizer(target: self, action: #selector(held))
-        hold.minimumPressDuration = 0.45
+        let hold = Hold(target: self, action: #selector(held))
+        hold.down = { _ in Panels.shared.ready(Player.shared.current) }
         addGestureRecognizer(hold)
         isAccessibilityElement = true
         accessibilityTraits = [.image, .allowsDirectInteraction]
@@ -237,7 +238,7 @@ final class StageView: UIView {
         take(plans.count > 1 ? StagePlan.mix(first, plans[1], fold) : first)
         wardrobe?.room(plans.map { p in
             Wardrobe.Room(title: CGSize(width: CGFloat(p.title.z), height: CGFloat(p.title.w)),
-                          print: Credits.Room(width: CGFloat(p.print.z), label: CGFloat(p.label.w), foot: CGFloat(p.print.w), who: p.lead == 0 ? CGFloat(p.label.z) : nil))
+                          print: Credits.Room(width: CGFloat(p.print.z), label: CGFloat(p.label.w), foot: CGFloat(p.print.w), who: p.lead == 0 ? CGFloat(p.label.z) : nil, signs: Credits.heart * (signed ? 2 : 1)))
         }, scale: scale)
         grip = CGPoint(x: CGFloat(middle.x), y: CGFloat(middle.y))
         // While a window is being resized the letters are not set anew at every step of it.
@@ -245,6 +246,8 @@ final class StageView: UIView {
         if laid { sizing = Task { [weak self] in if (try? await Task.sleep(for: .milliseconds(120))) != nil { self?.refreshNeighbours(); self?.wake() } } } else { laid = true; refreshNeighbours() }
         wake()
     }
+    /// The player shows a sign for the download: the album's name leaves room for it.
+    var signed = FarState.shared.signed { didSet { if signed != oldValue { setNeedsLayout() } } }
     private var laid = false, sizing: Task<Void, Never>?
     private func take(_ p: StagePlan) {
         plan = p
@@ -375,7 +378,7 @@ final class StageView: UIView {
         Haptics.shared.play(.tick)
         onTap()
     }
-    @objc private func held(_ g: UILongPressGestureRecognizer) { if g.state == .began { UIImpactFeedbackGenerator(style: .medium).impactOccurred(); onHold() } }
+    @objc private func held(_ g: UIGestureRecognizer) { if g.state == .began { (g as? Hold)?.take(); Panels.felt(); onHold() } }
 
     private func onCovers(_ p: CGPoint) -> Bool {
         abs(p.x - CGFloat(middle.x)) < CGFloat(side) / 2 + 12 && abs(p.y - CGFloat(middle.y)) < CGFloat(side) / 2 + CGFloat(Self.peek[1]) + 4

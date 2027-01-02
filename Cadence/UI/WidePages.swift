@@ -241,7 +241,7 @@ struct WideBrowse: View {
         .scrollPosition($at)
         .scrollIndicators(.hidden)
         .onScrollGeometryChange(for: Int.self) { [high = side + 66] g in max(0, Int((g.contentOffset.y + 24) / high)) } action: { _, now in place.row = now }
-        .onScrollPhaseChange { _, now in Smooth.shared.hold(now != .idle, by: place); if now == .interacting { place.chosen = nil } }
+        .onScrollPhaseChange { _, now in Smooth.shared.hold(now != .idle, by: place); place.moving = now != .idle && now != .tracking; if now == .interacting { place.chosen = nil } }
         .onChange(of: app.scrollRequest, initial: true) { _, request in
             guard let request, request.serial != app.answered, request.keys == node.keyPath else { return }
             app.answered = request.serial
@@ -267,7 +267,7 @@ struct WideBrowse: View {
         }
         .contentShape(.rect)
         .onTapGesture { app.open(n) }
-        .onLongPressGesture(minimumDuration: 0.4) { UIImpactFeedbackGenerator(style: .medium).impactOccurred(); Panels.shared.show(.item(n, in: node)) }
+        .gesture(Holding(may: { !place.moving }, down: { Panels.shared.ready(n.cover) }) { Panels.shared.show(.item(n, in: node)) })
         .accessibilityElement(children: .ignore).accessibilityLabel("\(n.title), \(n.subtitle)").accessibilityAddTraits(.isButton)
         .accessibilityAction { app.open(n) }
         .accessibilityAction(named: "More") { Panels.shared.show(.item(n, in: node)) }
@@ -319,6 +319,7 @@ struct Leap: Equatable { var serial: Int, item: Int }
 @MainActor @Observable
 private final class Place {
     var row = 0                                      // the first in view
+    @ObservationIgnored var moving = false
     var chosen: Int?                                 // the mark that was gone to, until a hand moves the page
 }
 
@@ -377,7 +378,7 @@ private struct WideSongs: View {
         let _ = reach.spot = { [node] n, _, width in
             guard items.indices.contains(n - 1), let item = Optional(items[n - 1]) else { return nil }
             let above = discs && band && content.disc(of: n - 1)?.first == n - 1 ? DiscBand.high : 0
-            return ListReach.Spot(from: discs && !band && edge == nil ? Spine.wide : 0, to: width, above: above, inks: c, queue: item.track.map { t in { Player.shared.enqueue([t], $0) } }, hold: { Panels.shared.show(.item(item, in: node)) })
+            return ListReach.Spot(from: discs && !band && edge == nil ? Spine.wide : 0, to: width, above: above, inks: c, song: item.track, cover: item.cover, queue: item.track.map { t in { Player.shared.enqueue([t], $0) } }, hold: { Panels.shared.show(.item(item, in: node)) })
         }
         let _ = reach.key = { n in items.indices.contains(n - 1) ? items[n - 1].key : nil }
         ScrollViewReader { proxy in
@@ -409,8 +410,8 @@ private struct WideSongs: View {
                 let y = g.contentOffset.y + g.contentInsets.top, above = CGFloat(folders) * 116
                 return max(0, y < above ? Int(y / 116) : folders + Int((y - above) / high))
             } action: { _, now in place?.row = now }
-            .onScrollPhaseChange { _, now in Smooth.shared.hold(now != .idle, by: reach); if now == .interacting { place?.chosen = nil } }
-            .onDisappear { Smooth.shared.hold(false, by: reach) }
+            .onScrollPhaseChange { _, now in if now == .interacting { place?.chosen = nil } }
+            .modifier(Watching(reach: reach, first: node.kind == .album || node.kind == .playlist ? items.first?.track : nil, what: items.count))
             .onChange(of: app.leap) { _, l in if let l, place != nil { proxy.scrollTo(l.item, anchor: .top) } }
             .onChange(of: app.scrollRequest, initial: true) { _, request in
                 guard let request, request.serial != app.answered, request.keys == node.keyPath, let i = items.firstIndex(where: { $0.key == request.item }) ?? items.firstIndex(where: { $0.track == nil && $0.allTracks.contains { $0.id == request.item } }) else { return }
