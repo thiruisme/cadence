@@ -196,7 +196,7 @@ final class SongFile: Sounding {
                 guard b.count == 42, b[0...3].elementsEqual("fLaC".utf8), b[4] & 0x7f == 0 else { return nil }
                 let info = Data(b[8...]), least = Int(b[8]) << 8 | Int(b[9]), most = Int(b[10]) << 8 | Int(b[11])
                 while true {
-                    let h = try Self.bytes(s, at, 4); guard h.count == 4 else { return nil }
+                    let h = try Self.bytes(s, at, 4); guard h.count == 4, words.count < 2000 else { return nil }
                     let n = 4 + Self.number(h[1...3]); if h[0] & 0x7f == 6, n > SongStart.large { large = true } else { words.append(at..<at + n) }
                     at += n; if h[0] & 0x80 != 0 { break }
                 }

@@ -79,6 +79,36 @@ func starts() {
         }
     }
     check(fine, "600 damaged files: always an answer")
+    // Made to do harm: every length, number and place in the index as bad as it can be, one or several at a time.
+    func ask(_ d: [UInt8], _ kind: String, _ size: Int64? = nil) -> SongStart { SongStart.of(kind, size: size ?? Int64(d.count), duration: 60) { a, n in a >= 0 && a + Int64(n) <= d.count ? Array(d[Int(a)..<Int(a) + n]) : a < d.count && size == nil ? nil : [UInt8](repeating: 0, count: n) } }
+    func sane(_ s: SongStart, _ size: Int) -> Bool { s.need.allSatisfy { $0.lowerBound >= 0 && $0.upperBound <= size } }
+    func atom(_ n: String, _ x: [UInt8]) -> [UInt8] { let k = UInt32(x.count + 8); return [UInt8(k >> 24), UInt8(k >> 16 & 255), UInt8(k >> 8 & 255), UInt8(k & 255)] + Array(n.utf8) + x }
+    func u32(_ x: UInt32...) -> [UInt8] { x.flatMap { [UInt8($0 >> 24), UInt8($0 >> 16 & 255), UInt8($0 >> 8 & 255), UInt8($0 & 255)] } }
+    func file(stts: [UInt8], stsz: [UInt8], stsc: [UInt8], places: [UInt8]) -> [UInt8] {
+        let table = atom("stsd", u32(0, 1, 36) + Array("alac".utf8) + [UInt8](repeating: 0, count: 28)) + atom("stts", stts) + atom("stsz", stsz) + atom("stsc", stsc) + places
+        let track = atom("trak", atom("mdia", atom("mdhd", u32(0, 0, 0, 44100, 44100 * 60, 0)) + atom("hdlr", u32(0, 0) + Array("soun".utf8) + u32(0, 0, 0)) + atom("minf", atom("stbl", table))))
+        return atom("ftyp", u32(0, 0)) + atom("moov", track) + atom("mdat", [UInt8](repeating: 1, count: 200_000))
+    }
+    let most = UInt32.max, good = (stts: u32(0, 1, 600, 4096), stsz: u32(0, 300, 600), stsc: u32(0, 1, 1, 10, 1), places: atom("stco", u32(0, 2, 900, 4000)))
+    var all: [(String, Bool)] = [("a good one", ask(file(stts: good.stts, stsz: good.stsz, stsc: good.stsc, places: good.places), "m4a").sound == 900)]
+    for (name, d) in [("no times", file(stts: [], stsz: good.stsz, stsc: good.stsc, places: good.places)), ("four bytes of times", file(stts: u32(0), stsz: good.stsz, stsc: good.stsc, places: good.places)),
+                      ("places past the end of numbers", file(stts: good.stts, stsz: good.stsz, stsc: good.stsc, places: atom("co64", u32(0, 2, 0x7fff_ffff, most, 0x7fff_ffff, most)))), ("places under nought", file(stts: good.stts, stsz: good.stsz, stsc: good.stsc, places: atom("co64", u32(0, 2, most, most, 0x8000_0000, 0)))),
+                      ("four thousand million samples", file(stts: u32(0, 1, most, 1), stsz: u32(0, most, most), stsc: u32(0, 1, 1, most, 1), places: good.places)), ("the same of one byte", file(stts: u32(0, most, most, 1), stsz: u32(0, 1, most), stsc: u32(0, most, 1, most, 1), places: good.places)),
+                      ("words in words", atom("moov", { var x: [UInt8] = []; for _ in 0..<3000 { x = atom("meta", u32(0) + x) }; return atom("udta", x) }())), ("nothing but empty pieces", atom("moov", atom("udta", (0..<40_000).flatMap { _ in atom("abcd", []) })))] {
+        let s = ask(d, "m4a"); all.append((name, s.known && sane(s, d.count)))
+    }
+    all.append(("a FLAC of empty words", ask(Array("fLaC".utf8) + [UInt8](repeating: 0, count: 400_000), "flac").known))
+    for kind in ["m4a", "flac", "mp3", "wav"] { for size in [Int64.max, Int64.max - 100, 0, 1, 7, 127] { all.append(("\(kind) of \(size) bytes", ask([], kind, size).need.allSatisfy { $0.lowerBound >= 0 })) } }
+    let bad = all.filter { !$0.1 }.map(\.0); check(bad.isEmpty, "\(all.count) files made to do harm: always an answer \(bad)")
+    var odd = 0; let ends: [UInt8] = [0, 1, 0x7f, 0x80, 0xff]
+    for name in ["Paper Sun.m4a", "முதல் மழை.m4a", "Undertow.flac", "終点.mp3", "Room One.wav"] {
+        guard let u = original(name), let d = try? [UInt8](Data(contentsOf: u)) else { odd += 1; continue }
+        let plain = ask(d, u.pathExtension), last = min(d.count - 20, 60_000); guard plain.known else { odd += 1; continue }
+        var spots = [0, 4, 8, 12]; for i in 4..<last where d[i..<i + 4].allSatisfy({ $0 >= 97 && $0 <= 122 || $0 >= 48 && $0 <= 57 }) { spots.append(i - 4); spots.append(i + 4); spots.append(i + 8); spots.append(i + 12) }
+        for _ in 0..<3000 { var x = d; for _ in 0..<Int.random(in: 1...4, using: &rnd) { let i = spots.randomElement(using: &rnd)!, v = ends.randomElement(using: &rnd)!; for k in 0..<[1, 2, 4, 8].randomElement(using: &rnd)! { x[i + k] = Bool.random(using: &rnd) ? v : ends.randomElement(using: &rnd)! } }
+            if !sane(ask(x, u.pathExtension), d.count) { odd += 1 } }
+    }
+    check(odd == 0, "15 000 with their lengths and places changed: none asks for what is not there, \(odd) did")
 }
 
 /// What has come, in its order.

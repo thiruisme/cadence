@@ -28,8 +28,10 @@ struct SongStart: Equatable, Sendable {
 
     /// `peek`: so many bytes from a place on (fewer at the end of the file), or nil if they are not all here.
     static func of(_ kind: String, size: Int64, duration: Double, peek: @escaping (Int64, Int) -> [UInt8]?) -> SongStart {
+        // Nothing in a file, and nothing a server says of it, is taken at its word: every length and place is held against the size before it is used.
+        guard size > 0 else { return SongStart(need: [], known: true) }
         if takesAll(kind) { return SongStart(need: [0..<size], known: true) }
-        let r = Reading(size, duration, peek)
+        let r = Reading(min(size, 1 << 40), duration.isFinite ? duration : 0, peek)
         do {
             switch kind {
             case "m4a": try r.mp4()
@@ -53,11 +55,12 @@ struct SongStart: Equatable, Sendable {
 
     private final class Reading {
         let size: Int64, duration: Double, peek: (Int64, Int) -> [UInt8]?
-        var need: [Range<Int64>] = [], from: Int64 = 0, sound: Int64 = 0, till: Int64 = 0, end: Int64 = 0, tail: Int64 = 0
+        var need: [Range<Int64>] = [], from: Int64 = 0, sound: Int64 = 0, till: Int64 = 0, end: Int64 = 0, tail: Int64 = 0, steps = 0
         init(_ s: Int64, _ d: Double, _ p: @escaping (Int64, Int) -> [UInt8]?) { size = s; duration = d; peek = p }
 
         /// Bytes that are here. If they are not, `more` says how much after them is likely to be wanted as well.
         private func get(_ at: Int64, _ n: Int, more: Int64 = SongStart.probe) throws -> [UInt8] {
+            steps += 1; guard steps < 5000, at >= 0 else { throw Odd() }          // no song has so many pieces
             let k = Int(min(Int64(n), size - at)); guard k > 0 else { throw Odd() }
             guard let b = peek(at, k) else { throw Missing(till: max(at + Int64(k) + more, till)) }
             return b
@@ -107,20 +110,21 @@ struct SongStart: Equatable, Sendable {
                 if x.name == "trak", till == 0 {
                     guard x.long < 8 << 20 else { throw Odd() }
                     track(try get(at, Int(x.long), more: 8 << 10), Int(x.head))
-                } else if x.name == "udta" || x.name == "meta" { try words(at + x.head, at + x.long, meta: x.name == "meta") }
+                } else if x.name == "udta" || x.name == "meta" { try words(at + x.head, at + x.long, meta: x.name == "meta", deep: 0) }
                 at += x.long
             }
         }
         /// Among the words is the picture.
-        private func words(_ a: Int64, _ end: Int64, meta: Bool) throws {
+        private func words(_ a: Int64, _ end: Int64, meta: Bool, deep: Int) throws {
+            guard deep < 4 else { throw Odd() }                 // udta, meta, ilst: there is no more to it
             var at = a
             if meta, end - at >= 12, Self.name(try get(at, 12)[4..<8]) != "hdlr" { at += 4 }
             while at + 8 <= end {
                 // An old list ends with four empty bytes.
                 let x = try atom(at, end)
                 switch x.name {
-                case "meta": try words(at + x.head, at + x.long, meta: true)
-                case "ilst": try words(at + x.head, at + x.long, meta: false)
+                case "meta": try words(at + x.head, at + x.long, meta: true, deep: deep + 1)
+                case "ilst": try words(at + x.head, at + x.long, meta: false, deep: deep + 1)
                 case "covr": skip(at + 64, at + x.long)
                 default: break
                 }
@@ -142,7 +146,7 @@ struct SongStart: Equatable, Sendable {
             let all = head..<b.count
             guard let kind = find(all, ["mdia", "hdlr"]), kind.count >= 12, Self.name(b[kind.lowerBound + 8..<kind.lowerBound + 12]) == "soun",
                   let md = find(all, ["mdia", "mdhd"]), md.count >= 24, let table = find(all, ["mdia", "minf", "stbl"]),
-                  let times = find(table, ["stts"]), let sizes = find(table, ["stsz"]), sizes.count >= 12, let runs = find(table, ["stsc"]), runs.count >= 20 else { return }
+                  let times = find(table, ["stts"]), times.count >= 8, let sizes = find(table, ["stsz"]), sizes.count >= 12, let runs = find(table, ["stsc"]), runs.count >= 20 else { return }
             let wide = find(table, ["co64"]), places = find(table, ["stco"]) ?? wide
             guard let places, places.count >= 12 else { return }
             let scale = u32(md.lowerBound + (b[md.lowerBound] == 1 ? 20 : 12)), want = Double(scale) * SongStart.seconds; guard scale > 0 else { return }
@@ -154,24 +158,26 @@ struct SongStart: Equatable, Sendable {
                 samples += n; time += Double(n) * long
             }
             // And where the last of them ends: samples lie in pieces, and the index says where each piece begins.
-            let same = u32(sizes.lowerBound + 4), count = same > 0 ? u32(sizes.lowerBound + 8) : min(u32(sizes.lowerBound + 8), (sizes.count - 12) / 4)
+            let same = u32(sizes.lowerBound + 4), count = same > 0 ? min(u32(sizes.lowerBound + 8), Int(size) / same + 1) : min(u32(sizes.lowerBound + 8), (sizes.count - 12) / 4)
             let pieces = min(u32(places.lowerBound + 4), (places.count - 8) / (wide == places ? 8 : 4)), kinds = min(u32(runs.lowerBound + 4), (runs.count - 8) / 12)
             samples = min(samples, count)
+            func long(_ r: Range<Int>) -> Int64 { same > 0 ? Int64(r.count) * Int64(same) : r.reduce(0) { $0 + Int64(u32(sizes.lowerBound + 12 + $1 * 4)) } }
+            func place(_ k: Int) -> Int64? {
+                let p = wide == places ? Int64(u32(places.lowerBound + 8 + k * 8)) << 32 | Int64(u32(places.lowerBound + 12 + k * 8)) : Int64(u32(places.lowerBound + 8 + k * 4))
+                return p >= 0 && p < size ? p : nil
+            }
             var sample = 0, run = 0, first = Int64.max, last: Int64 = 0
             for k in 0..<pieces where sample < samples {
                 while run + 1 < kinds, u32(runs.lowerBound + 8 + (run + 1) * 12) <= k + 1 { run += 1 }
-                let n = min(u32(runs.lowerBound + 12 + run * 12), count - sample), place = wide == places ? Int64(u32(places.lowerBound + 8 + k * 8)) << 32 | Int64(u32(places.lowerBound + 12 + k * 8)) : Int64(u32(places.lowerBound + 8 + k * 4))
-                guard n > 0 else { break }
-                var long: Int64 = 0
-                for i in 0..<min(n, samples - sample) { long += Int64(same > 0 ? same : u32(sizes.lowerBound + 12 + (sample + i) * 4)) }
-                first = min(first, place); last = max(last, place + long); sample += n
+                let n = min(u32(runs.lowerBound + 12 + run * 12), count - sample)
+                guard n > 0 else { break }; guard let p = place(k) else { return }
+                first = min(first, p); last = max(last, p + long(sample..<sample + min(n, samples - sample))); sample += n
             }
             guard last > first, last <= size else { return }
             if let what = find(table, ["stsd"]), what.count >= 16, Self.name(b[what.lowerBound + 12..<what.lowerBound + 16]) == "alac", pieces > 0 {
                 // The last piece, and how long it is.
                 let n = min(u32(runs.lowerBound + 12 + (kinds - 1) * 12), count), k = pieces - 1
-                end = wide == places ? Int64(u32(places.lowerBound + 8 + k * 8)) << 32 | Int64(u32(places.lowerBound + 12 + k * 8)) : Int64(u32(places.lowerBound + 8 + k * 4))
-                for i in count - n..<count { end += Int64(same > 0 ? same : u32(sizes.lowerBound + 12 + i * 4)) }
+                end = place(k).map { $0 + long(count - n..<count) } ?? 0
                 tail = Int64(same > 0 ? same : u32(sizes.lowerBound + 8 + count * 4)) + 64
                 if end > size { end = 0 }
             }
